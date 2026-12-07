@@ -779,6 +779,39 @@ public class BuiltinOcrTests : IDisposable
     }
 
     [Fact]
+    public void J185_V4のD2RO読み順ソートは直後関係と大域順序から並び替え閉路でも落ちない()
+    {
+        var a = new LayoutRegion(new Rectangle(0, 0, 100, 30), "text", 0.9f, 0);
+        var b = new LayoutRegion(new Rectangle(0, 40, 100, 30), "text", 0.9f, 1);
+        var c = new LayoutRegion(new Rectangle(0, 80, 100, 30), "text", 0.9f, 2);
+        // 想定順: c -> a -> b
+        var rel = new float[,]
+        {
+            {  0f, 10f, -10f }, // a: bより前、cより後
+            { -10f, 0f, -10f }, // b: 最後
+            { 10f, 10f,  0f  }, // c: 最初
+        };
+        var suc = new float[,]
+        {
+            { -99f,  4f, -5f }, // a -> b
+            { -5f, -99f, -5f },
+            {  4f, -5f, -99f }, // c -> a
+        };
+        var ordered = LayoutModel.SortByReadingOrder(new() { a, b, c }, rel, suc);
+        Assert.Equal(new[] { c.R, a.R, b.R }, ordered.Select(x => x.R).ToArray());
+
+        // 閉路（a -> b -> c -> a）があっても落ちず全件返る
+        var cyc = new float[,]
+        {
+            { -99f,  5f, -5f },
+            { -5f, -99f,  4f },
+            {  3f, -5f, -99f },
+        };
+        var safe = LayoutModel.SortByReadingOrder(new() { a, b, c }, rel, cyc);
+        Assert.Equal(3, safe.Count);
+    }
+
+    [Fact]
     public async Task J109_本物のモデルで_区画を先に渡してから区画ごとの段落を返す()
     {
         Assert.True(File.Exists(LayoutModel.DefaultPath), "レイアウトのモデルがビルドの出力に無い: " + LayoutModel.DefaultPath);

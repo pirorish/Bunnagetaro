@@ -163,6 +163,16 @@ public partial class AnswerView
         }
     }
 
+    /// <summary>n 番目の区画の答えが出来上がった。その区画だけ、全部の区画の終わりを待たずに表などへ組み替える。
+    /// 位置の反映で見せていない・吸い込み中（終わった時にまとめて組み替える）・文がまだ無い時は何もしない</summary>
+    public void LayoutRegionDone(int index)
+    {
+        if (!LayoutShown || _ghosts.Count > 0) return;
+        if (index < 0 || index >= _layoutViews.Count || index >= _layoutRawTexts.Count) return;
+        string line = _layoutRawTexts[index];
+        if (line.Length > 0) _layoutViews[index].ShowFinal(line);
+    }
+
     /// <summary>段落の位置を渡す（null・空なら位置の反映をやめて、本文をそのまま見せる）。
     /// 段落ごとに、文の後ろへ「マスク」（解答欄の背景色で塗った四角）を置く。文がまだ無くても位置が分かった時点で出す</summary>
     public void SetLayout(IReadOnlyList<OcrBlock>? blocks)

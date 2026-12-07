@@ -84,6 +84,7 @@ public sealed class SettingsPageUxTests : IDisposable
         {
             var cfg = new ConfigStore(_paths);
             cfg.Load();
+            cfg.SetStr("engine", "ollama");   // 上級者モードの「ほかのモデル」は Ollama の時に出る
             Assert.False(cfg.Settings.ExpertMode);
 
             var page = new SettingsPage(cfg, () => { }, _ => { });

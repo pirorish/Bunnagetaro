@@ -50,6 +50,12 @@ public sealed class LogCardVm : INotifyPropertyChanged
     public bool IsFailed => !PendingNow && IsFailedNow;
     public string Body => PendingNow ? Lang.T("ぶん投げ中…", "Throwing…") : LogStore.GetStr(Entry, "text") ?? "";
 
+    /// <summary>区画（位置の反映）で読んだ答えか（1行＝1区画。診断に区画の数が残っている）</summary>
+    public bool IsLayout => Entry["diag"] is JsonObject d && (PositiveNum(d["vlm_layout_regions"]) || PositiveNum(d["layout_blocks"]));
+
+    private static bool PositiveNum(JsonNode? n) =>
+        n is JsonValue v && v.GetValueKind() == JsonValueKind.Number && v.TryGetValue(out double x) && x > 0;
+
     // 失敗・ぶん投げ中はコピー無効（python版と同じ決まり）
     public bool CopyEnabled => !PendingNow && !IsFailed;
 
@@ -75,7 +81,7 @@ public sealed class LogCardVm : INotifyPropertyChanged
     public void RefreshAfterFinish()
     {
         Raise(nameof(Header)); Raise(nameof(IsPending)); Raise(nameof(IsFailed));
-        Raise(nameof(Body)); Raise(nameof(CopyEnabled));
+        Raise(nameof(IsLayout)); Raise(nameof(Body)); Raise(nameof(CopyEnabled));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

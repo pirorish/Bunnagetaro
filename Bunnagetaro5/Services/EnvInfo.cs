@@ -33,6 +33,10 @@ public static class EnvInfo
         return lines;
     }
 
+    /// <summary>持ち運び版か・データの置き場所（起動時に app.log へ1行）</summary>
+    public static string PortableLine(Paths paths)
+        => "env portable=" + (paths.Portable ? "yes" : "no") + " root=" + paths.Root;
+
     /// <summary>プロセスのDPIモード。0=非対応 1=System 2=PerMonitor（V2含む）。取れなければ -1</summary>
     public static int DpiAwareness()
     {

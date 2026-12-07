@@ -806,12 +806,12 @@ public class SettingsPagePresetTests : IDisposable
     }
 
     [Fact]
-    public void J123_レイアウト判定の箱にPP_DocLayoutV3内蔵が載り翻訳とOCRは既定でする()
+    public void J123_レイアウト判定の箱にPP_DocLayoutV4内蔵が載り翻訳とOCRは既定でする()
     {
         OnSta(() =>
         {
             var page = MakePage(out var cfg);
-            Assert.Equal("PP-DocLayoutV3（内蔵）", FindLogical<TextBlock>(page, "LayoutModelLabel")!.Text);
+            Assert.Equal("PP-DocLayoutV4（内蔵）", FindLogical<TextBlock>(page, "LayoutModelLabel")!.Text);
             var use = FindLogical<CheckBox>(page, "LayoutUse")!;
             var body = FindLogical<FrameworkElement>(page, "FlowLayoutBody")!;
             Assert.True(use.IsChecked);   // 初期選択「翻訳」はする

@@ -31,6 +31,8 @@ internal interface IThrowOps
     /// <summary>内蔵 OCR の段落の位置を解答欄と帯へ渡す（null は位置の反映をやめる）</summary>
     /// <summary>段落（区画）の位置を渡す。区画がある時は、文字を待たずに今の置き場所の窓を出す（撮影中は黙る）</summary>
     void SetLayout(IReadOnlyList<OcrBlock>? blocks, bool capturePending = false);
+    /// <summary>位置の反映で、n 番目の区画の答えが出来上がった（その区画だけ表などへ組み替える）</summary>
+    void LayoutRegionDone(int index) { }
 }
 
 /// <summary>
@@ -429,7 +431,9 @@ internal sealed partial class ThrowController
                     text = await TranslatePipeline.TranslateImageAsync(
                         cfg, b64!, onDelta, onThink,
                         ct: ct, deltaMinIntervalSec: 0.04, diag: diag,
-                        onLayout: blocks => Ui(() => { if (ReferenceEquals(_ops.Capture, capRef)) _ops.SetLayout(blocks, CapturePending); }));
+                        onLayout: blocks => Ui(() => { if (ReferenceEquals(_ops.Capture, capRef)) _ops.SetLayout(blocks, CapturePending); }),
+                        // 区画の答えが出来上がったら、その区画だけ先に表へ組み替える（本文の便より後に届く: Push は先に Ui へ積む）
+                        onRegionDone: i => Ui(() => { if (ReferenceEquals(_ops.Capture, capRef)) _ops.LayoutRegionDone(i); }));
                 }
 
                 diag["total_sec"] = Math.Round(Stopwatch.GetElapsedTime(t0).TotalSeconds, 3);

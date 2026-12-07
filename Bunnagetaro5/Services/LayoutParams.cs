@@ -10,7 +10,7 @@ public sealed record LayoutParams(
     int LabelChars,        // layout_label_chars: 日本語などはこの文字数以下を短いラベルとする
     double ScoreThresh = LayoutModel.ScoreThreshold)   // layout_score_thresh: 区画判定のしきい値（0.1〜0.95、既定 0.5）
 {
-    /// <summary>既定（頼み方は sonoba の README の値、しきい値は PP-DocLayoutV3 の既定 0.5）</summary>
+    /// <summary>既定（頼み方は sonoba の README の値、しきい値は PP-DocLayoutV4 の既定 0.5）</summary>
     public static readonly LayoutParams Default = new(240, 3, 8, LayoutModel.ScoreThreshold);
 
     /// <summary>キー・範囲・整数か（設定ページと From で同じ物を使う）</summary>

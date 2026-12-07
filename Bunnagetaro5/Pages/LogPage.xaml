@@ -75,6 +75,7 @@
                                               BodyHeight="{Binding BodyHeight}"
                                               IsExpanded="{Binding IsExpanded, Mode=TwoWay}">
                                 <views:AnswerView LogMode="True"
+                                                  LogLayout="{Binding IsLayout, Mode=OneWay}"
                                                   LogText="{Binding Body, Mode=OneWay}"
                                                   LogCopyEnabled="{Binding CopyEnabled, Mode=OneWay}"
                                                   VerticalAlignment="Top"/>

@@ -23,6 +23,7 @@ public sealed partial class ConfigStore
         Root = DefaultConfig();
         HadSaved = false;
         bool loadFailed = false;
+        bool hadConfigFile = File.Exists(Paths.ConfigJson);   // 前の版から上げた人か、新しく入れた人かの印
         if (File.Exists(Paths.ConfigJson))
         {
             try
@@ -85,14 +86,41 @@ public sealed partial class ConfigStore
 
         NormalizeBaseUrlList();
         NormalizePrompts(HadSaved);
-        DropGlobalSettings(Root);   // 修正J121: グローバル設定をなくす（今の値をプリセットへ写す。プリセットの引っ越しの後に）
+        DropGlobalSettings(Root);   // グローバル設定をなくす（今の値をプリセットへ写す。プリセットの引っ越しの後に）
 
         // 引っ越しを実施したら一度ディスクへ書き戻す
         // （忘れると直したつもりが次回また引っ越しになるのでここでやる）
         // ただし壊れた config.json を読んで既定起動した回は、起動直後の Save() をしない
-        if ((!HadSaved && !loadFailed) || Migrations.Count > 0)
+        bool engineDecided = DecideEngine(hadConfigFile);
+        // 新しく入れた人が内蔵エンジンで始める時だけ、既定のプリセットを最初から内蔵エンジンの名前で作る（ログに出る）。
+        // すでに設定がある人のプリセットは決して書き換えない
+        bool freshNames = !hadConfigFile && !loadFailed && !GetStr("engine", "local").Trim().Equals("ollama", StringComparison.OrdinalIgnoreCase)
+            && LocalCatalog.ApplyBuiltinNamesToFreshPresets(Root["prompts"]) > 0;
+        if (freshNames) engineDecided = true;
+        if ((!HadSaved && !loadFailed) || Migrations.Count > 0 || (engineDecided && !loadFailed))
             Save();
         Settings.RaiseAll();
+    }
+
+    /// <summary>
+    /// 設定 engine（local＝内蔵エンジン / ollama）が無い時の決め方。ふつうの版だけ。
+    /// 設定ファイルがすでにあった（前の版から上げた）人は ollama を書き込んで今まで通り。
+    /// 設定ファイルが無かった（新しく入れた）人は local を書き込む。どちらもログに出す。
+    /// 持ち運び版は engine が無い時は内蔵エンジン（今まで通り。何も書かない）。
+    /// engine を書いたら true
+    /// </summary>
+    private bool DecideEngine(bool hadConfigFile)
+    {
+        if (Paths.Portable) return false;
+        if (GetStr("engine", "").Trim().Length > 0) return false;
+        string e = hadConfigFile ? "ollama" : "local";
+        Root["engine"] = e;
+        AppLog.Info(hadConfigFile
+            ? Lang.T("前の版の設定があるので Ollama のまま始めます（設定の「AI接続」で切り替えられます）。engine=ollama を書き込みました",
+                     "Settings from a previous version were found, so the app keeps using Ollama (you can switch it in Settings > LLM connection). Wrote engine=ollama")
+            : Lang.T("新しく入れたので内蔵エンジン（llama.cpp）で始めます（設定の「AI接続」で Ollama に切り替えられます）。engine=local を書き込みました",
+                     "New install: starting with the built-in engine (llama.cpp); you can switch to Ollama in Settings > LLM connection. Wrote engine=local"));
+        return true;
     }
 
     private const int MaxBadBackups = 3;
@@ -197,7 +225,7 @@ public sealed partial class ConfigStore
                 changed = true;
             }
         }
-        if (changed) AppLog.Info(Lang.T("グローバル設定をなくした: グローバルを使っていたプリセットへ今の値を写した（修正J121）", "Removed the global settings: copied the current values into presets that used them (J121)"));
+        if (changed) AppLog.Info(Lang.T("グローバル設定をなくした: グローバルを使っていたプリセットへ今の値を写した", "Removed the global settings: copied the current values into presets that used them (J121)"));
         return changed;
     }
 

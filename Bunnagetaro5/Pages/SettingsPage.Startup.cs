@@ -66,7 +66,9 @@ public partial class SettingsPage
             Lang.T("サインイン時に窓を出さず起動します", "Starts without a window when you sign in"),
             StartWithWindowsCheck);
 
-        host.Children.Add(MakeGroupCard(closeToTrayRow, startRow));
+        // 持ち運び版では「Windows の起動時に立ち上げる」は出さない（USB メモリの抜き差しで壊れるため）
+        if (_cfg.Paths.Portable) host.Children.Add(MakeGroupCard(closeToTrayRow));
+        else host.Children.Add(MakeGroupCard(closeToTrayRow, startRow));
     }
 
     /// <summary>Run への登録／削除をして、うまくいったら設定を保存する。失敗は Warning にしてチェックを元へ戻す（落とさない）</summary>

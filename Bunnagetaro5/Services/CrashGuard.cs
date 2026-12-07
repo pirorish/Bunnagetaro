@@ -43,10 +43,11 @@ public static class CrashGuard
     }
 
     /// <summary>起動時に app.log へ環境情報（env_info）を1行ずつ</summary>
-    public static void LogEnv()
+    public static void LogEnv(Paths? paths = null)
     {
         foreach (string line in EnvInfo.Lines())
             AppLog.Info(line);
+        if (paths is not null) AppLog.Info(EnvInfo.PortableLine(paths));
     }
 
     /// <summary>crash.log に残すブロック（時刻・区別タグ・例外全文＝内部例外とスタック込み）</summary>

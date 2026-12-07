@@ -38,11 +38,79 @@ public partial class SettingsPage
         connCtl.Children.Add(_testBtn);
         connCtl.Children.Add(_fetchBtn);
         _connRow = new SettingRow(Lang.T("接続確認・モデル取得", "Connection and models"), "", connCtl);
-        host.Children.Add(MakeGroupCard(urlRow, _connRow));
+        var ollamaCard = MakeGroupCard(urlRow, _connRow);
+        ollamaCard.Name = "OllamaConnCard";
+        _ollamaCard = ollamaCard;
+        {
+            // 内蔵エンジンの代わりに Ollama を使うか（設定 engine。OFF＝local、ON＝ollama。ふつうの版も持ち運び版も）
+            _useOllamaChk = MakeSwitch("UseOllamaChk", !UsingBuiltinEngine);
+            _useOllamaChk.Checked += (_, _) => SetUseOllama(true);
+            _useOllamaChk.Unchecked += (_, _) => SetUseOllama(false);
+            var useRow = new SettingRow(Lang.T("Ollama を使う（内蔵エンジンの代わりに）", "Use Ollama (instead of the built-in engine)"),
+                Lang.T("OFF: 内蔵エンジン（llama.cpp）を使います。ON: 別に動かしている Ollama につなぎます", "OFF: use the built-in engine (llama.cpp). ON: connect to an Ollama you run separately"),
+                _useOllamaChk);
+            host.Children.Add(MakeGroupCard(useRow));
+            var infoRow = new SettingRow(Lang.T("内蔵エンジン（llama.cpp）を使います。Ollama は要りません", "Using the built-in engine (llama.cpp). Ollama is not needed"), "", new TextBlock());
+            _builtinInfoCard = MakeGroupCard(infoRow);
+            _builtinInfoCard.Name = "BuiltinEngineInfoCard";
+            host.Children.Add(_builtinInfoCard);
+            host.Children.Add(ollamaCard);
+            ApplyEngineVisibility();
+        }
 
-        // モデルを入れる・消すは、おすすめの一覧を持つ別のカード（SettingsPage.Pull.cs）
+        // モデルを入れる・消すは、おすすめの一覧を持つ別のカード（SettingsPage.Pull.cs）。
+        // Ollama の ON/OFF で中身が替わるので、入れ物に入れて作り直せるようにする
         host.Children.Add(Section(Lang.T("モデル", "Models")));
-        host.Children.Add(BuildModelCard());
+        _modelCardHost = new StackPanel { Name = "ModelCardHost" };
+        _modelCardHost.Children.Add(BuildModelCard());
+        host.Children.Add(_modelCardHost);
+    }
+
+    /// <summary>内蔵エンジン（llama.cpp）を使う設定か。設定 engine が ollama でなければ内蔵（ふつうの版も持ち運び版も）</summary>
+    private bool UsingBuiltinEngine => LocalEngine.WantedFor(_cfg.Paths, _cfg);
+
+    private System.Windows.Controls.Border _ollamaCard = null!;
+    private System.Windows.Controls.Border? _builtinInfoCard;
+    private StackPanel _modelCardHost = null!;
+    internal CheckBox? UseOllamaCheck => _useOllamaChk;
+    private CheckBox? _useOllamaChk;
+    private bool _engineRevert;
+
+    /// <summary>エンジンが替わったと、アプリ本体（前提チェックの測り直し）へ知らせる</summary>
+    public Action? EngineChanged;
+
+    /// <summary>Ollama の URL・接続テストのカードか、内蔵エンジンの案内か（いまの engine で出し分ける）</summary>
+    private void ApplyEngineVisibility()
+    {
+        bool builtin = UsingBuiltinEngine;
+        _ollamaCard.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;
+        if (_builtinInfoCard is not null) _builtinInfoCard.Visibility = builtin ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>「Ollama を使う」の切り替え。再起動せずに、エンジン・接続のカード・モデルのカードを替える</summary>
+    private void SetUseOllama(bool on)
+    {
+        if (_engineRevert) return;
+        if (ModelOpBusy)
+        {
+            // 入れている・消している間は替えない（途中の物が行き場を無くす）
+            _engineRevert = true;
+            try { _useOllamaChk!.IsChecked = !on; }
+            finally { _engineRevert = false; }
+            ShowModelNote(Lang.T("モデルを入れている途中は切り替えられません（終わるか「やめる」を押してから）", "Cannot switch while a model is being installed or deleted (wait or press Cancel first)"));
+            return;
+        }
+        _cfg.SetStr("engine", on ? "ollama" : "local");
+        if (on) LocalEngine.Disable();   // llama-server を止める
+        else LocalEngine.Enable(LocalEngine.CreateFor(_cfg.Paths));
+        // 別のページの設定（プリセットのモデル名）は書き換えない。合わない名前は、使う時の知らせで代わりを言う
+        AppLog.Info("engine switched: " + (on ? "ollama" : "local (built-in llama.cpp)"));
+        ApplyEngineVisibility();
+        _modelCardHost.Children.Clear();
+        _modelCardHost.Children.Add(BuildModelCard());
+        SaveSoon();
+        EngineChanged?.Invoke();
+        _ = RefreshModelsAsync(_urlBox.Text.Trim());   // 一覧を替えた側のものへ取り直す
     }
 
     private sealed class UrlDeletableConverter : System.Windows.Data.IValueConverter

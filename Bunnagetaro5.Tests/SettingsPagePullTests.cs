@@ -146,6 +146,7 @@ public class SettingsPagePullTests : IDisposable
             TestUtil.EnsureAppResources();
             var cfg = new ConfigStore(_paths);
             cfg.Load();
+            cfg.SetStr("engine", "ollama");   // Ollama の「モデル」のカードを試す（新規は内蔵エンジンが既定）
             var page = new SettingsPage(cfg, () => { }, _ => { });
             var win = new Window { Content = page, Width = 760, Height = 820, ShowActivated = false };
             win.Show();
@@ -314,6 +315,7 @@ public class SettingsPagePullTests : IDisposable
             TestUtil.EnsureAppResources();
             var cfg = new ConfigStore(_paths);
             cfg.Load();
+            cfg.SetStr("engine", "ollama");   // J199
             var page = new SettingsPage(cfg, () => { }, _ => { });
             var win = new Window { Content = page, Width = 760, Height = 820, ShowActivated = false };
             win.Show();
@@ -328,7 +330,7 @@ public class SettingsPagePullTests : IDisposable
         });
     }
 
-    // ---- おすすめの一覧（J171） ----
+    // ---- おすすめの一覧 ----
 
     [Fact]
     public void おすすめの行は入っていなければ入れる_入っていれば入っていますと消す_一覧を取っていなくても入れるは押せる()

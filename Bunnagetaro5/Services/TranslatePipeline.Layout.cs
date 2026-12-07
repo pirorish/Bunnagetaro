@@ -26,7 +26,7 @@ public static partial class TranslatePipeline
     private static async Task<List<OcrBlock>?> ReadRegionsWithVlmAsync(JsonObject reqCfg, Func<string, JsonArray> messages,
         string imageB64, Action<string>? onDelta, Action<string>? onThinking, CancellationToken ct, double deltaMinIntervalSec,
         Dictionary<string, object?>? diag, List<Dictionary<string, object?>> calls, int numPredict,
-        Action<IReadOnlyList<OcrBlock>>? onLayout)
+        Action<IReadOnlyList<OcrBlock>>? onLayout, Action<int>? onRegionDone = null)
     {
         var (regions, crops) = await BuiltinOcr.DetectRegionCropsAsync(imageB64, ct, diag, (float)LayoutParams.From(reqCfg).ScoreThresh, LayoutParams.DropInsideOf(reqCfg));
         if (regions.Count == 0) return null;
@@ -43,6 +43,7 @@ public static partial class TranslatePipeline
                 onThinking, ct, numPredict, deltaMinIntervalSec, calls);
             texts[k] = OneLine(ans);
             onDelta?.Invoke(Compose());
+            onRegionDone?.Invoke(k);   // この区画の答えは出来上がった（表への組み替えを全部の区画の終わりまで待たせない）
         }
         if (diag is not null) diag["vlm_layout_regions"] = regions.Count;
         return regions.Select((b, i) => b with { Text = texts[i] }).ToList();

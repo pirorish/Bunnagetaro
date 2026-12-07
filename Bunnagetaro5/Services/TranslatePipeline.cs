@@ -77,11 +77,14 @@ public static partial class TranslatePipeline
     /// ocr_split_modeなら書き起こしてからその文を、そうでなければ画像へ直接
     /// ぶん投げる。diag（Dictionary）には内訳（pipeline・秒数・llm_calls）を残す。
     /// onLayout: 位置の反映が ON で内蔵 OCR を使う時だけ、読んだ段落の位置を1回渡す。
-    /// その時の答え（onDelta と戻り値）は「1行＝1段落」で、n 行目が onLayout の n 番目の位置の文。</summary>
+    /// その時の答え（onDelta と戻り値）は「1行＝1段落」で、n 行目が onLayout の n 番目の位置の文。
+    /// onRegionDone: 区画ごとに VLM へ頼み、その答えがそのまま最後の答えになる経路（VLM の前処理だけ・画像そのまま）で、
+    /// n 番目の区画の答えが出来上がった時に n を渡す（書き起こしてから訳す経路では渡さない）</summary>
     public static async Task<string> TranslateImageAsync(JsonObject cfg, string imageB64,
         Action<string>? onDelta, Action<string>? onThinking,
         CancellationToken ct = default, double deltaMinIntervalSec = 0.0,
-        Dictionary<string, object?>? diag = null, Action<IReadOnlyList<OcrBlock>>? onLayout = null)
+        Dictionary<string, object?>? diag = null, Action<IReadOnlyList<OcrBlock>>? onLayout = null,
+        Action<int>? onRegionDone = null)
     {
         var calls = new List<Dictionary<string, object?>>();
         try
@@ -109,14 +112,14 @@ public static partial class TranslatePipeline
             }
             if (mode == ConfigStore.ThrowModeVlmOcr)
             {
-                // 修正J122: 前処理を VLM でして AI処理はしない。VLM で読んだ文をそのまま返す
+                // 前処理を VLM でして AI処理はしない。VLM で読んだ文をそのまま返す
                 // （cfg の model・prompt・生成の値は EffectiveConfig が VLM の物にしてある）
                 var swV = Stopwatch.StartNew();
                 int np = (int)OllamaClient.GenSetting(cfg, "ollama_num_predict");
                 if (LayoutOf(cfg))
                 {
                     var lay = await ReadRegionsWithVlmAsync(cfg, crop => OcrStageMessages(cfg, crop), imageB64,
-                        onDelta, onThinking, ct, deltaMinIntervalSec, diag, calls, np, onLayout);
+                        onDelta, onThinking, ct, deltaMinIntervalSec, diag, calls, np, onLayout, onRegionDone);
                     if (lay is not null)
                     {
                         if (diag is not null)
@@ -143,7 +146,7 @@ public static partial class TranslatePipeline
                 // 画像そのままでも、区画ごとに切り抜いて頼み、答えを区画の位置に並べる
                 var swL = Stopwatch.StartNew();
                 var lay = await ReadRegionsWithVlmAsync(cfg, crop => ImageTranslationMessages(cfg, crop), imageB64,
-                    onDelta, onThinking, ct, deltaMinIntervalSec, diag, calls, (int)OllamaClient.GenSetting(cfg, "ollama_num_predict"), onLayout);
+                    onDelta, onThinking, ct, deltaMinIntervalSec, diag, calls, (int)OllamaClient.GenSetting(cfg, "ollama_num_predict"), onLayout, onRegionDone);
                 if (lay is not null)
                 {
                     if (diag is not null)
@@ -198,7 +201,7 @@ public static partial class TranslatePipeline
                 v["model"] = vm;
                 string vp = ConfigStore.NodeToStr(cfg["ocr_vlm_prompt"]).Trim();
                 v["prompt"] = vp.Length > 0 ? vp : ConfigStore.OcrPresetText;
-                ConfigStore.ApplyVlmGen(v, cfg);   // 修正J122: 前処理の生成の値
+                ConfigStore.ApplyVlmGen(v, cfg);   // 前処理の生成の値
                 ocrCfg = v;
             }
         }

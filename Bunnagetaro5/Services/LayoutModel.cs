@@ -13,10 +13,11 @@ public sealed record LayoutRegion(Rectangle R, string Label, float Score, float 
 }
 
 /// <summary>
-/// 文書の区画を見つけるモデル PP-DocLayoutV3（PaddlePaddle・Apache-2.0）。
-/// 配る物は有志が ONNX に変換した物（AlexTransformer/PP-DocLayoutV3-onnx）を SHA256 で確かめて同梱する。
+/// 文書の区画を見つけるモデル PP-DocLayoutV4（PaddlePaddle・Apache-2.0）。
+/// 公式の ONNX 版（PaddlePaddle/PP-DocLayoutV4_onnx）を SHA256 で確かめて同梱する。
 /// 入力は画像を 800×800 に縮めた物（BGR・0〜1。モデルの inference.yml のとおり）と、縮めた割合。
-/// 出力は区画ごとに「種類の番号・確からしさ・左上・右下（元の画像の画素）・読む順番」。確からしさ 0.5 以上（inference.yml の draw_threshold）だけ使う。
+/// 出力は区画ごとの「種類の番号・確からしさ・4点座標（元の画像の画素）」と、読む順番の行列（D²RO: 大域・局所後続）。
+/// 確からしさ 0.5 以上（inference.yml の draw_threshold）だけ使う。
 /// GPU（DirectML）で読み込み、だめなら CPU（内蔵 OCR の rec と同じ）。
 /// </summary>
 public sealed class LayoutModel : IDisposable
@@ -58,8 +59,8 @@ public sealed class LayoutModel : IDisposable
         Backend = PpOcrEngine.BackendCpu;
     }
 
-    /// <summary>exe の横の Models\pp-doclayoutv3\layout.onnx</summary>
-    public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "Models", "pp-doclayoutv3", "layout.onnx");
+    /// <summary>exe の横の Models\pp-doclayoutv4\layout.onnx</summary>
+    public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "Models", "pp-doclayoutv4", "layout.onnx");
 
     /// <summary>区画を見つける（bgr は w×h の BGR の画素）。読む順番に並べて返す</summary>
     public List<LayoutRegion> Detect(byte[] bgr, int w, int h, float scoreThreshold = ScoreThreshold, bool dropInside = true)
@@ -81,7 +82,13 @@ public sealed class LayoutModel : IDisposable
             NamedOnnxValue.CreateFromTensor("scale_factor", new DenseTensor<float>(new[] { (float)Size / h, (float)Size / w }, new[] { 1, 2 })),
         };
         using var res = _s.Run(inputs);
-        var o = res.First().AsTensor<float>();
+        var outputs = res.ToList();
+        var o = outputs[0].AsTensor<float>();
+        var qIdx = outputs.Count > 2 ? outputs[2].AsTensor<long>() : null;
+        var rel = outputs.Count > 3 ? outputs[3].AsTensor<float>() : null;
+        var suc = outputs.Count > 4 ? outputs[4].AsTensor<float>() : null;
+        bool isQuad = o.Dimensions[1] >= 10;
+
         var rows = new List<LayoutRegion>();
         int n = o.Dimensions[0];
         for (int r = 0; r < n; r++)
@@ -90,12 +97,150 @@ public sealed class LayoutModel : IDisposable
             if (score < scoreThreshold) continue;
             int cls = (int)o[r, 0];
             string label = cls >= 0 && cls < Labels.Length ? Labels[cls] : "text";
-            int x0 = Math.Clamp((int)Math.Floor(o[r, 2]), 0, w), y0 = Math.Clamp((int)Math.Floor(o[r, 3]), 0, h);
-            int x1 = Math.Clamp((int)Math.Ceiling(o[r, 4]), 0, w), y1 = Math.Clamp((int)Math.Ceiling(o[r, 5]), 0, h);
+            int x0, y0, x1, y1;
+            if (isQuad)
+            {
+                float minX = MathF.Min(MathF.Min(o[r, 2], o[r, 4]), MathF.Min(o[r, 6], o[r, 8]));
+                float maxX = MathF.Max(MathF.Max(o[r, 2], o[r, 4]), MathF.Max(o[r, 6], o[r, 8]));
+                float minY = MathF.Min(MathF.Min(o[r, 3], o[r, 5]), MathF.Min(o[r, 7], o[r, 9]));
+                float maxY = MathF.Max(MathF.Max(o[r, 3], o[r, 5]), MathF.Max(o[r, 7], o[r, 9]));
+                x0 = Math.Clamp((int)Math.Floor(minX), 0, w);
+                y0 = Math.Clamp((int)Math.Floor(minY), 0, h);
+                x1 = Math.Clamp((int)Math.Ceiling(maxX), 0, w);
+                y1 = Math.Clamp((int)Math.Ceiling(maxY), 0, h);
+            }
+            else
+            {
+                x0 = Math.Clamp((int)Math.Floor(o[r, 2]), 0, w);
+                y0 = Math.Clamp((int)Math.Floor(o[r, 3]), 0, h);
+                x1 = Math.Clamp((int)Math.Ceiling(o[r, 4]), 0, w);
+                y1 = Math.Clamp((int)Math.Ceiling(o[r, 5]), 0, h);
+            }
             if (x1 - x0 < 2 || y1 - y0 < 2) continue;
-            rows.Add(new LayoutRegion(Rectangle.FromLTRB(x0, y0, x1, y1), label, score, o.Dimensions[1] > 6 ? o[r, 6] : r));
+            // V4 では Order に元のクエリ番号（qIdx）を仮置きし、Dedupe 後に D²RO で並べる
+            float order = (isQuad && qIdx is not null && r < qIdx.Dimensions[1])
+                ? qIdx[0, r]
+                : (o.Dimensions[1] > 6 ? o[r, 6] : r);
+            rows.Add(new LayoutRegion(Rectangle.FromLTRB(x0, y0, x1, y1), label, score, order));
         }
-        return Dedupe(rows, dropInside).OrderBy(q => q.Order).ToList();
+
+        var kept = Dedupe(rows, dropInside);
+        if (isQuad && rel is not null && suc is not null && kept.Count > 1)
+        {
+            int m = kept.Count;
+            var relSub = new float[m, m];
+            var sucSub = new float[m, m];
+            int qMax = rel.Dimensions[1];
+            for (int i = 0; i < m; i++)
+            {
+                int qi = (int)kept[i].Order;
+                for (int j = 0; j < m; j++)
+                {
+                    int qj = (int)kept[j].Order;
+                    if (qi >= 0 && qi < qMax && qj >= 0 && qj < qMax)
+                    {
+                        relSub[i, j] = rel[0, qi, qj];
+                        sucSub[i, j] = suc[0, qi, qj];
+                    }
+                }
+            }
+            return SortByReadingOrder(kept, relSub, sucSub);
+        }
+        return kept.OrderBy(q => q.Order).ToList();
+    }
+
+    /// <summary>
+    /// PP-DocLayoutV4 の D²RO（大域の前後関係 rel と局所の直後関係 suc）から読む順番へ並べる。
+    /// suc > 0 の強い直後エッジを DAG にした上で Kahn のトポロジカルソートを行い、
+    /// 同時に選べる候補が複数あるときは rel の勝ち点（シグモイド和）が高い方を先に置く。
+    /// </summary>
+    internal static List<LayoutRegion> SortByReadingOrder(List<LayoutRegion> items, float[,] rel, float[,] suc)
+    {
+        int n = items.Count;
+        if (n <= 1) return items.Select((x, i) => x with { Order = i }).ToList();
+
+        // 大域の前後関係から各区画の先頭らしさ（他より前と判定される度合いの合計）を出す
+        var relScore = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            double s = 0;
+            for (int j = 0; j < n; j++)
+            {
+                if (i == j) continue;
+                s += 1.0 / (1.0 + Math.Exp(-Math.Clamp(rel[i, j], -30f, 30f)));
+            }
+            relScore[i] = s;
+        }
+
+        // 各ノードから最も強い直後（suc > 0）を最大1本だけ候補にし、強い順に閉路を避けて DAG へ追加する
+        var candEdges = new List<(int U, int V, float W)>();
+        for (int i = 0; i < n; i++)
+        {
+            int bestJ = -1;
+            float bestW = 0f;
+            for (int j = 0; j < n; j++)
+            {
+                if (i == j) continue;
+                if (suc[i, j] > bestW)
+                {
+                    bestW = suc[i, j];
+                    bestJ = j;
+                }
+            }
+            if (bestJ >= 0) candEdges.Add((i, bestJ, bestW));
+        }
+
+        var adj = new List<int>[n];
+        for (int i = 0; i < n; i++) adj[i] = new List<int>();
+        var inDeg = new int[n];
+        var hasIn = new bool[n];
+        foreach (var (u, v, _) in candEdges.OrderByDescending(e => e.W))
+        {
+            if (hasIn[v]) continue; // 1対1の直後鎖を保つ
+            if (Reachable(adj, v, u)) continue; // 閉路になる辺は捨てる
+            adj[u].Add(v);
+            inDeg[v]++;
+            hasIn[v] = true;
+        }
+
+        // Kahn のトポロジカルソート（入次数 0 の中で relScore 最大を選ぶ）
+        var used = new bool[n];
+        var result = new List<LayoutRegion>(n);
+        for (int step = 0; step < n; step++)
+        {
+            int pick = -1;
+            for (int i = 0; i < n; i++)
+            {
+                if (used[i] || inDeg[i] != 0) continue;
+                if (pick < 0 || relScore[i] > relScore[pick]) pick = i;
+            }
+            if (pick < 0)
+            {
+                // 念のための保険（DAG なので通常ここには来ない）
+                for (int i = 0; i < n; i++)
+                    if (!used[i] && (pick < 0 || relScore[i] > relScore[pick])) pick = i;
+            }
+            used[pick] = true;
+            result.Add(items[pick] with { Order = step });
+            foreach (int nxt in adj[pick]) inDeg[nxt]--;
+        }
+        return result;
+    }
+
+    private static bool Reachable(List<int>[] adj, int start, int target)
+    {
+        var seen = new bool[adj.Length];
+        var st = new Stack<int>();
+        st.Push(start);
+        seen[start] = true;
+        while (st.Count > 0)
+        {
+            int cur = st.Pop();
+            if (cur == target) return true;
+            foreach (int nxt in adj[cur])
+                if (!seen[nxt]) { seen[nxt] = true; st.Push(nxt); }
+        }
+        return false;
     }
 
     /// <summary>同じ所を2つの種類で出した物（ほぼ重なる）は、確からしい方だけ残す。

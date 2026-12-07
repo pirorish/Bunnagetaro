@@ -27,7 +27,7 @@ public partial class AnswerView
         {
             // 変換は OTSL → HTML → 画面の表 の順。HTML の表の変換が OFF なら HTML の文字で止める
             string h;
-            try { h = TableText.OtslToHtmlText(_model); }
+            try { h = TableText.OtslToHtmlText(_model, _logByLine); }
             catch (Exception ex) { AppLog.Error(Lang.T("OTSL を HTML の文字にできなかった", "Could not convert OTSL to HTML text"), ex); return; }
             if (h == _model) return;
             bool atBottom = AtBottom();
@@ -41,7 +41,7 @@ public partial class AnswerView
         bool otsl = _convertOtslTable && !otslAsHtmlText;   // OTSL を HTML の文字で見せる時は OTSL を表にしない
         if (!TableText.MayContainTable(_model, otsl, _convertHtmlTable, _convertMarkdown)) return;
         List<AnswerPart> parts;
-        try { parts = TableText.Parse(_model, m => AppLog.Info(Lang.T("表: ", "table: ") + m), otsl, _convertHtmlTable, _convertMarkdown, markBroken: true); }
+        try { parts = ParseTableParts(_model, m => AppLog.Info(Lang.T("表: ", "table: ") + m), otsl, markBroken: true); }
         catch (Exception ex) { AppLog.Error(Lang.T("表の読み取り失敗", "Failed to read the table"), ex); return; }
         if (!TableText.HasTable(parts) && !TableText.HasBroken(parts)) return;   // 表に見えるのに読めなかった所だけの答えも、その所へ波線を付けるために組み替える
         bool wasBottom = AtBottom();
@@ -161,7 +161,10 @@ public partial class AnswerView
         foreach (var c in g.Cells)
             if (c.ColSpan == 1)
                 w[c.Col] = Math.Max(w[c.Col], Math.Min(40.0, c.Text.Split('\n').Max(LineUnits)));
-        foreach (double x in w) table.Columns.Add(new TableColumn { Width = new GridLength(x, GridUnitType.Star) });
+        // 星の数は合計1にして渡す。FlowDocument の表は星の合計が大きいと1つを表の幅の1%のように扱い、
+        // 合計が100を超えた分だけ最後の列が細くつぶれて縦書きのように折り返していた（測って確かめた）
+        double sum = w.Sum();
+        foreach (double x in w) table.Columns.Add(new TableColumn { Width = new GridLength(x / sum, GridUnitType.Star) });
         var group = new TableRowGroup();
         table.RowGroups.Add(group);
         var rows = new TableRow[g.Rows];

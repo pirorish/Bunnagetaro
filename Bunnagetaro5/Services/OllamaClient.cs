@@ -50,7 +50,69 @@ public static class OllamaClient
     private static HttpClient MakeHttp() =>
         new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5) });
 
-    internal static void SetHttp(HttpClient client) => Http = client;
+    internal static readonly HttpClient DefaultHttp = Http;
+
+    /// <summary>持ち運び版の Hugging Face からの落とし用の接続待ち（ローカルの Ollama 向けの5秒では、CDN への接続に足りない回線がある）</summary>
+    internal static readonly TimeSpan DownloadConnectTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>落とし専用の HttpClient（接続30秒・リダイレクトあり・全体の時間切れ無し＝本体の読みは「やめる」と LocalCatalog の見張りだけで止める）</summary>
+    internal static HttpClient MakeDownloadHttp(TimeSpan connectTimeout) =>
+        new(new SocketsHttpHandler
+        {
+            ConnectTimeout = connectTimeout, AllowAutoRedirect = true, MaxAutomaticRedirections = 10,
+            ConnectCallback = (ctx, ct) => ConnectIpv4FirstAsync(ctx.DnsEndPoint.Host, ctx.DnsEndPoint.Port, ct),
+        })
+        { Timeout = Timeout.InfiniteTimeSpan };
+
+    /// <summary>1つの宛先へつなぐのを待つ上限。IPv6 が使えそうに見えて実はつながらない回線では、
+    /// 宛先ごとに長く待たされるので、早めにあきらめて次の宛先へ行く</summary>
+    internal static readonly TimeSpan DownloadAttemptTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>Hugging Face などへつなぐ: IPv4 の宛先を先に、IPv6 を後に、1つずつ短い待ちで試す。
+    /// .NET は既定で IPv6 から順に、1つずつ長く待つので、IPv6 が届かない PC では全体の30秒を使い切っていた
+    /// （人の PC で、huggingface.co の IPv6 の宛先8つがどれもつながらず、IPv4 は 0.1 秒でつながった）</summary>
+    internal static async ValueTask<Stream> ConnectIpv4FirstAsync(string host, int port, CancellationToken ct)
+    {
+        var addrs = await System.Net.Dns.GetHostAddressesAsync(host, ct);
+        var ordered = addrs.Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            .Concat(addrs.Where(a => a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)).ToList();
+        if (ordered.Count == 0) throw new HttpRequestException(Lang.T("宛先が見つかりません: ", "Host not found: ") + host);
+        Exception? last = null;
+        foreach (var addr in ordered)
+        {
+            ct.ThrowIfCancellationRequested();
+            var s = new System.Net.Sockets.Socket(addr.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+            using var one = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            one.CancelAfter(DownloadAttemptTimeout);
+            try
+            {
+                await s.ConnectAsync(new System.Net.IPEndPoint(addr, port), one.Token);
+                return new System.Net.Sockets.NetworkStream(s, ownsSocket: true);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                s.Dispose();
+                last = ex;   // この宛先はだめ。次へ
+            }
+            catch { s.Dispose(); throw; }
+        }
+        throw new HttpRequestException(Lang.T("つながりませんでした: ", "Could not connect: ") + host, last);
+    }
+
+    internal static readonly HttpClient DefaultDownloadHttp = MakeDownloadHttp(DownloadConnectTimeout);
+    private static HttpClient DownloadHttp = DefaultDownloadHttp;
+
+    /// <summary>テストで落としだけを差し替える（本番は触らない）</summary>
+    internal static void SetDownloadHttp(HttpClient client) => DownloadHttp = client;
+
+    /// <summary>落としに使う HttpClient（テストの SetHttp が効くよう、差し替えられた時はそれを使う）</summary>
+    internal static HttpClient DownloadClient => DownloadHttp;
+
+    internal static void SetHttp(HttpClient client)
+    {
+        Http = client;
+        DownloadHttp = ReferenceEquals(client, DefaultHttp) ? DefaultDownloadHttp : client;
+    }
 
     /// <summary>使い回しのHttpClient（ShotArchive の model_info も同じ接続を使う。
     /// テストの SetHttp が全HTTPに効くようにするため内部で見せる）。</summary>
@@ -67,6 +129,7 @@ public static class OllamaClient
     /// 名前が空の行は読み飛ばし、重さが読めなければ0。</summary>
     public static async Task<Dictionary<string, long>> GetTagInfoAsync(string baseUrl, CancellationToken ct = default)
     {
+        if (LocalEngine.Active is { } le) return le.InstalledInfo();   // 持ち運び版: Data の models に入っている物
         var root = await GetJsonAsync(baseUrl, "/api/tags", ct);
         return ParseTagInfo(root);
     }
@@ -186,6 +249,14 @@ public static class OllamaClient
         name = (name ?? "").Trim();
         if (name.Length == 0) throw new OllamaException(Lang.T("モデル名が空です", "The model name is empty"));
         if (ct.IsCancellationRequested) throw new OllamaCancelledException();
+        if (LocalEngine.Active is { } leP)   // 内蔵エンジン: Hugging Face から models へ落とす（落とせるのは一覧の物だけ）
+        {
+            var entry = LocalCatalog.Find(name) ?? throw new OllamaException(LocalCatalog.MismatchHint(name, true) ?? Lang.T(
+                $"内蔵エンジンでは「{name}」を入れられません（入れられるのは内蔵エンジンの一覧のモデルだけです）",
+                $"The built-in engine cannot install \"{name}\" (only the models in its list)"));
+            await LocalCatalog.DownloadAsync(DownloadHttp, leP.ModelsDir, entry, progress, ct);
+            return;
+        }
         var payload = new JsonObject { ["model"] = name, ["stream"] = true };
         try
         {
@@ -257,6 +328,11 @@ public static class OllamaClient
     {
         name = (name ?? "").Trim();
         if (name.Length == 0) throw new OllamaException(Lang.T("モデル名が空です", "The model name is empty"));
+        if (LocalEngine.Active is { } leD)   // 持ち運び版: Data の models のフォルダを消す
+        {
+            LocalCatalog.Delete(leD.ModelsDir, name);
+            return;
+        }
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -366,6 +442,7 @@ public static class OllamaClient
     /// <summary>capabilities に vision があるか。確認できなければ null。</summary>
     public static async Task<bool?> ModelHasVisionAsync(JsonObject cfg, string model, CancellationToken ct = default)
     {
+        if (LocalEngine.Active is { } le) return le.HasVision(model);   // 持ち運び版: 絵の部品（mmproj）があるか
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -410,6 +487,7 @@ public static class OllamaClient
     public static async Task UnloadModelAsync(JsonObject cfg, string model, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(model)) return;
+        if (LocalEngine.Active is { } le) { le.StopIfModel(model); return; }   // 持ち運び版: 載せているのがそのモデルなら止める
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TestTimeout);
         var payload = new JsonObject
@@ -434,6 +512,12 @@ public static class OllamaClient
         {
             try { await UnloadModelAsync(cfg, prevModel!, ct); }
             catch (Exception ex) { AppLog.Warning(Lang.T("前のモデルを降ろせませんでした: ", "Could not unload the previous model: ") + ex.Message); }
+        }
+        if (LocalEngine.Active is { } le)   // 持ち運び版: 前のモデルを止めて、このモデルで立ち上げる
+        {
+            if (!string.IsNullOrWhiteSpace(prevModel) && prevModel != model) le.StopIfModel(prevModel!);
+            await le.EnsureAsync(model, (int)GenSettingInt(cfg, "ollama_num_ctx"), ct);
+            return;
         }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(HttpReadTimeout);
@@ -533,6 +617,9 @@ public static class OllamaClient
         lock (ActiveLock) { _activeCts = streamCts; }
         try
         {
+            // 持ち運び版: 内蔵エンジン（llama-server）へ。「やめる」は同じ streamCts で止まる
+            if (LocalEngine.Active is { } local)
+                return await local.StreamChatAsync(cfg, messages, onDelta, onThinking, streamCts.Token, numPredict, deltaMinIntervalSec, stats, statsSink);
             var t0 = Stopwatch.GetTimestamp();
             HttpResponseMessage resp;
             try

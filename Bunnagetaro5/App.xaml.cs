@@ -16,6 +16,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { MathRenderer.Shutdown(); } catch { }   // 数式の WebView2 と見えない窓を解放
+        try { LocalEngine.Disable(); } catch { }   // 持ち運び版の内蔵エンジン（llama-server）を止める
         try { _instanceGuard?.Dispose(); } catch { }
         base.OnExit(e);
     }
@@ -41,14 +42,19 @@ public partial class App : Application
         {
             Paths = new Paths();
             AppLog.Init(Paths);
-            CrashGuard.LogEnv();    // 起動時にバージョン・OS・画面構成を app.log へ1行ずつ
+            CrashGuard.LogEnv(Paths);    // 起動時にバージョン・OS・画面構成を app.log へ1行ずつ
             Lang.InitFromConfigFile(Paths.ConfigJson);   // 既定プリセットをその言語で作るので、読み込みより先に決める
             Cfg = new ConfigStore(Paths);
             Cfg.Load();   // 初回はここで config.json を書き出す（引っ越しがあっても書き戻す）
+            // 持ち運び版は Ollama の代わりに内蔵エンジンを使う（設定 engine。既定は local）。立ち上げはモデルを使う時
+            bool builtin = LocalEngine.WantedFor(Paths, Cfg);
+            AppLog.Info("env engine=" + (builtin ? "local (built-in llama.cpp)" : "ollama"));   // どちらで動くかをログに残す
+            if (builtin)
+                LocalEngine.Enable(LocalEngine.CreateFor(Paths));   // プリセットの欄は書き換えない（合わない名前は、使う時の知らせで代わりを言う）
             var win = new MainWindow(Paths, Cfg);
             MainWindow = win;
             // Windows の起動時の登録がフォルダの移動で古くなっていたら黙って今の場所へ入れ直す（OFF なら触らない）
-            StartupRegistration.SyncOnStartup(Cfg.Settings.StartWithWindows, Environment.ProcessPath);
+            if (!Paths.Portable) StartupRegistration.SyncOnStartup(Cfg.Settings.StartWithWindows, Environment.ProcessPath);   // 持ち運び版は Run に入れない（USB の抜き差しで壊れるため）
             if (IsTrayStart(e.Args)) win.StartHidden();   // --tray: 窓は出さずトレイだけ（窓はトレイ・二重起動から出る）
             else win.Show();
             _ = MathRenderer.Start(Paths);   // 数式の KaTeX を裏で立ち上げる（ランタイムが無ければ WpfMath のまま）

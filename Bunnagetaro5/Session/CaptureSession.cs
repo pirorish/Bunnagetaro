@@ -508,6 +508,8 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
         if (!capturePending) _panel?.RevealForLayout();
     }
 
+    void IThrowOps.LayoutRegionDone(int index) => _panel?.View.LayoutRegionDone(index);
+
     // ---------------- クイック・バーへの薄い窓口（本体は QuickReveal / WindowVisibility / WindowPlacer） ----------------
 
     internal const int RevealMaxMs = QuickReveal.RevealMaxMs;

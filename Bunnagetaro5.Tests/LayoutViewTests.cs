@@ -98,6 +98,34 @@ public sealed class LayoutViewTests : IDisposable
         });
     }
 
+    /// <summary>区画の答えが出来上がったら、全部の区画の終わりを待たずにその区画だけ表へ組み替える</summary>
+    [Fact]
+    public void J187_読み終わった区画は最後の区画を待たずに表になる()
+    {
+        const string table = "<fcel>A<fcel>B<nl><fcel>1<fcel>2<nl>";
+        static int Tables(AnswerView item) => item.Body.Document.Blocks.OfType<System.Windows.Documents.Table>().Count();
+        OnSta(() =>
+        {
+            var v = NewView();
+            v.SetLayout(Two);
+            v.ApplyBody(table + "\n");          // 1つ目の区画は読み終わり、2つ目はまだ
+            Layout(v, 400, 300);
+            Assert.True(v.LayoutShown);
+            Assert.Equal(0, Tables(v.LayoutBlocks[0]));   // 知らせが来るまでは文字のまま
+            v.LayoutRegionDone(0);
+            Assert.Equal(1, Tables(v.LayoutBlocks[0]));
+            v.ApplyBody(table + "\n" + table);  // 2つ目が流れている間も、1つ目は表のまま
+            Assert.Equal(1, Tables(v.LayoutBlocks[0]));
+            Assert.Equal(0, Tables(v.LayoutBlocks[1]));
+            v.LayoutRegionDone(1);
+            Assert.Equal(1, Tables(v.LayoutBlocks[1]));
+            v.ShowFinal(table + "\n" + table);  // 最後の仕上げでも二重に組まない
+            Assert.Equal(1, Tables(v.LayoutBlocks[0]));
+            Assert.Equal(1, Tables(v.LayoutBlocks[1]));
+            v.LayoutRegionDone(5);              // 範囲の外は何もしない
+        });
+    }
+
     [Fact]
     public void J142_欄の大きさを変えても区画は撮った時の位置と大きさのまま()
     {

@@ -62,6 +62,28 @@ public partial class AnswerView
     /// <summary>ログのカードの本文（カードの使い回しで DataContext が変わると、ここが変わって本文が組み直される）</summary>
     public string LogText { get => (string)GetValue(LogTextProperty); set => SetValue(LogTextProperty, value); }
 
+    public static readonly DependencyProperty LogLayoutProperty = DependencyProperty.Register(
+        nameof(LogLayout), typeof(bool), typeof(AnswerView),
+        new PropertyMetadata(false, (d, e) =>
+        {
+            var v = (AnswerView)d;
+            v._logByLine = (bool)e.NewValue;
+            if (v._logMode && v.LogText.Length > 0) v.OnLogText(v.LogText);   // 本文が先に入っていた時（使い回し）は組み直す
+        }));
+
+    /// <summary>区画（位置の反映）で読んだ答えのカードか。そうなら1行＝1区画として、1行ずつ別々に表にする
+    /// （解答欄が区画ごとに別々に表にするのと同じ）</summary>
+    public bool LogLayout { get => (bool)GetValue(LogLayoutProperty); set => SetValue(LogLayoutProperty, value); }
+
+    /// <summary>表を1行ずつ探すか（LogLayout）</summary>
+    private bool _logByLine;
+
+    /// <summary>今の答えの表を探す（区画のカードは1行ずつ。ほかは全体を1つの文で）</summary>
+    private List<AnswerPart> ParseTableParts(string text, Action<string>? log, bool otsl, bool markBroken = false) =>
+        _logByLine
+            ? TableText.ParseByLine(text, log, otsl, _convertHtmlTable, _convertMarkdown, markBroken)
+            : TableText.Parse(text, log, otsl, _convertHtmlTable, _convertMarkdown, markBroken);
+
     public static readonly DependencyProperty LogCopyEnabledProperty = DependencyProperty.Register(
         nameof(LogCopyEnabled), typeof(bool), typeof(AnswerView),
         new PropertyMetadata(true, (d, e) => ((AnswerView)d)._logCopyEnabled = (bool)e.NewValue));

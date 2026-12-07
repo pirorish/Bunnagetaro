@@ -14,7 +14,7 @@
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- 版の正本はここ1か所（AppVersion が読む。窓の題名・バージョン情報に出る。README は手で合わせる） -->
-    <Version>1.6.2</Version>
+    <Version>1.7.0</Version>
     <!-- 配る exe の名前は Bunnagetaro.exe。
          名前空間・設定フォルダ（%APPDATA%\Bunnagetaro5）・Mutex 名は変えない。
          アセンブリ名が変わるので pack URI は "/Bunnagetaro;component/..." -->
@@ -90,22 +90,23 @@
     <Content Include="@(PpOcrSmallModel->'$(PpOcrSmallCacheDir)%(Identity)')" Link="Models\ppocrv6-small\%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
   </ItemGroup>
-  <!-- 区画を見つけるモデル PP-DocLayoutV3（PaddlePaddle・Apache-2.0）。有志が ONNX に変換した物
-       （AlexTransformer/PP-DocLayoutV3-onnx）を版を固定して落とし、SHA256 を確かめて同梱する（約132MB）。
-       配布フォルダには exe の横の Models\pp-doclayoutv3\layout.onnx に出す -->
+  <!-- 区画を見つけるモデル PP-DocLayoutV4（PaddlePaddle・Apache-2.0）。公式の ONNX 版
+       （PaddlePaddle/PP-DocLayoutV4_onnx）を版を固定して落とし、SHA256 を確かめて同梱する（約130.5MB）。
+       配布フォルダには exe の横の Models\pp-doclayoutv4\layout.onnx に出す -->
   <PropertyGroup>
-    <LayoutCacheDir>$(MSBuildThisFileDirectory)..\.models\pp-doclayoutv3\</LayoutCacheDir>
+    <LayoutCacheDir>$(MSBuildThisFileDirectory)..\.models\pp-doclayoutv4\</LayoutCacheDir>
   </PropertyGroup>
   <ItemGroup>
-    <LayoutModelFile Include="layout.onnx" Url="https://huggingface.co/AlexTransformer/PP-DocLayoutV3-onnx/resolve/504ba2bdc97c81ecdc92f4540ea6b6d6b1c0aacb/inference.onnx"
-                     Sha256="bc307c102a52a10eedf20f36a03df384b8eb2224beb2e5e716c581901a8f0b61" />
-    <Content Include="@(LayoutModelFile->'$(LayoutCacheDir)%(Identity)')" Link="Models\pp-doclayoutv3\%(Filename)%(Extension)"
+    <LayoutModelFile Include="layout.onnx" Url="https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/70eac53301e3c064b848e7c9ec89b30a6f8d65ff/inference.onnx"
+                     Sha256="88729081d05408c7435a0c8766dc62f03d655767cca220bae00742e7a0cdf49a" />
+    <Content Include="@(LayoutModelFile->'$(LayoutCacheDir)%(Identity)')" Link="Models\pp-doclayoutv4\%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
   </ItemGroup>
+    <!-- 約130MB を落とす。DownloadFile の既定の時間切れ（100秒）では回線によって落としきれないので15分まで待つ -->
   <Target Name="FetchLayoutModel" BeforeTargets="BeforeBuild">
     <MakeDir Directories="$(LayoutCacheDir)" />
     <DownloadFile Condition="!Exists('$(LayoutCacheDir)%(LayoutModelFile.Identity)')" SourceUrl="%(LayoutModelFile.Url)"
-                  DestinationFolder="$(LayoutCacheDir)" DestinationFileName="%(LayoutModelFile.Identity).part" Retries="2" />
+                  DestinationFolder="$(LayoutCacheDir)" DestinationFileName="%(LayoutModelFile.Identity).part" Retries="2" Timeout="900000" />
     <VerifyFileHash Condition="!Exists('$(LayoutCacheDir)%(LayoutModelFile.Identity)')" File="$(LayoutCacheDir)%(LayoutModelFile.Identity).part"
                     Hash="%(LayoutModelFile.Sha256)" Algorithm="SHA256" />
     <Move Condition="!Exists('$(LayoutCacheDir)%(LayoutModelFile.Identity)')" SourceFiles="$(LayoutCacheDir)%(LayoutModelFile.Identity).part"
@@ -137,6 +138,46 @@
                     Hash="%(PpOcrSmallModel.Sha256)" Algorithm="SHA256" />
     <Move Condition="!Exists('$(PpOcrSmallCacheDir)%(PpOcrSmallModel.Identity)')" SourceFiles="$(PpOcrSmallCacheDir)%(PpOcrSmallModel.Identity).part"
           DestinationFiles="$(PpOcrSmallCacheDir)%(PpOcrSmallModel.Identity)" />
+  </Target>
+
+  <!-- 同梱する llama.cpp のサーバー（MIT。ふつうの版も持ち運び版も内蔵エンジンを使う）。
+       公式 Release の llama-b13026-bin-win-vulkan-x64.zip を版を固定して落とし、SHA256 を確かめて
+       ..\.models\llama-b13026-vulkan\ に展開する（git には入れない。初めてビルドする時だけ落とす）。
+       publish では exe の横の Engine\llama\ に llama-server.exe と DLL を出す。
+       portable.txt（持ち運び版の印）は -p:Portable=true の時だけ出す -->
+  <PropertyGroup>
+    <LlamaCacheDir>$(MSBuildThisFileDirectory)..\.models\llama-b13026-vulkan\</LlamaCacheDir>
+    <LlamaZipName>llama-b13026-bin-win-vulkan-x64.zip</LlamaZipName>
+    <LlamaZipUrl>https://github.com/ggml-org/llama.cpp/releases/download/b13026/$(LlamaZipName)</LlamaZipUrl>
+    <LlamaZipSha256>71bd2f346378356ce0bc47fad524d366e6a1e24b6d1d3271f88e5a58ea4143b0</LlamaZipSha256>
+  </PropertyGroup>
+  <Target Name="FetchLlamaEngine" BeforeTargets="BeforeBuild">
+    <MakeDir Directories="$(LlamaCacheDir)" />
+    <!-- 展開済みの印（.extracted）が無い時だけ、落として確かめて展開する（途中で切れた物を使わない） -->
+    <DownloadFile Condition="!Exists('$(LlamaCacheDir).extracted') And !Exists('$(LlamaCacheDir)$(LlamaZipName)')" SourceUrl="$(LlamaZipUrl)"
+                  DestinationFolder="$(LlamaCacheDir)" DestinationFileName="$(LlamaZipName).part" Retries="2" Timeout="900000" />
+    <VerifyFileHash Condition="!Exists('$(LlamaCacheDir).extracted') And !Exists('$(LlamaCacheDir)$(LlamaZipName)')" File="$(LlamaCacheDir)$(LlamaZipName).part"
+                    Hash="$(LlamaZipSha256)" Algorithm="SHA256" />
+    <Move Condition="!Exists('$(LlamaCacheDir).extracted') And !Exists('$(LlamaCacheDir)$(LlamaZipName)')" SourceFiles="$(LlamaCacheDir)$(LlamaZipName).part"
+          DestinationFiles="$(LlamaCacheDir)$(LlamaZipName)" />
+    <VerifyFileHash Condition="!Exists('$(LlamaCacheDir).extracted')" File="$(LlamaCacheDir)$(LlamaZipName)"
+                    Hash="$(LlamaZipSha256)" Algorithm="SHA256" />
+    <Unzip Condition="!Exists('$(LlamaCacheDir).extracted')" SourceFiles="$(LlamaCacheDir)$(LlamaZipName)" DestinationFolder="$(LlamaCacheDir)bin" OverwriteReadOnlyFiles="true" />
+    <WriteLinesToFile Condition="!Exists('$(LlamaCacheDir).extracted')" File="$(LlamaCacheDir).extracted" Lines="ok" Overwrite="true" />
+  </Target>
+  <Target Name="AddEngineFiles" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="FetchLlamaEngine">
+    <ItemGroup>
+      <LlamaFile Include="$(LlamaCacheDir)bin\**\*" />
+      <ResolvedFileToPublish Include="@(LlamaFile)" RelativePath="Engine\llama\%(RecursiveDir)%(Filename)%(Extension)"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+  <Target Name="AddPortableFiles" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Portable)' == 'true'">
+    <WriteLinesToFile File="$(IntermediateOutputPath)portable.txt" Lines="Bunnagetaro portable edition marker. Settings, logs and models are kept in the Data folder next to the exe." Overwrite="true" />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(IntermediateOutputPath)portable.txt" RelativePath="portable.txt"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
   </Target>
 
   <ItemGroup>

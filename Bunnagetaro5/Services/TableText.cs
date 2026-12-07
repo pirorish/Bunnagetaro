@@ -196,6 +196,39 @@ public static class TableText
             ? new TextPart(text, error, markStart, markLen)
             : new TextPart(text, error);
 
+    /// <summary>1行ずつ別々に表を探す Parse（区画の答え: 1行＝1区画）。1つの行の中の表は1行の中で閉じるので、
+    /// 区画が複数あっても表どうし・表と見出しがつながらない（全体を1つの文で探すと、最初の表の印から
+    /// 最後の &lt;nl&gt; までを1つの表として読み、列の数が違えば文字のまま、同じなら1つの表につながっていた）。
+    /// 表の無い行は続けて1つの文にする。Markdown の表は行をまたぐので、この入口では表にならない</summary>
+    public static List<AnswerPart> ParseByLine(
+        string text, Action<string>? log = null, bool parseOtsl = true, bool parseHtml = true, bool parseMarkdown = false,
+        bool markBroken = false)
+    {
+        var parts = new List<AnswerPart>();
+        var buf = new List<string>();
+        void Flush(bool beforeTable)
+        {
+            if (buf.Count == 0) return;
+            string t = string.Join("\n", buf);
+            buf.Clear();
+            if (parts.Count > 0) t = TrimLeadNewlines(t);
+            if (beforeTable) t = TrimTailNewlines(t);
+            if (t.Length > 0) parts.Add(new TextPart(t));
+        }
+        foreach (string line in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (!MayContainTable(line, parseOtsl, parseHtml, parseMarkdown)) { buf.Add(line); continue; }
+            foreach (var p in Parse(line, log, parseOtsl, parseHtml, parseMarkdown, markBroken))
+            {
+                if (p is TextPart { BrokenError: null } tp) { if (tp.Text.Length > 0) buf.Add(tp.Text); }
+                else { Flush(beforeTable: true); parts.Add(p); }
+            }
+        }
+        Flush(beforeTable: false);
+        if (parts.Count == 0) parts.Add(new TextPart(""));
+        return parts;
+    }
+
     public static bool HasTable(IEnumerable<AnswerPart> parts) => parts.Any(p => p is TablePart);
 
     /// <summary>表に見えるのに表として読めなかった所（Parse の markBroken）が1つでもあるか</summary>
@@ -214,9 +247,9 @@ public static class TableText
     /// <summary>OTSL の表だけを HTML の表の文字に置き換える（ほかの文字・HTML の表はそのまま）。
     /// 変換は「OTSL → HTML → 画面の表」の順につながる。OTSL の変換 ON・HTML の表の変換 OFF の時は
     /// HTML の文字で止めて見せる。OTSL の表が無ければ text をそのまま返す</summary>
-    public static string OtslToHtmlText(string text)
+    public static string OtslToHtmlText(string text, bool byLine = false)
     {
-        var parts = Parse(text, null, parseOtsl: true, parseHtml: false);
+        var parts = byLine ? ParseByLine(text, null, parseOtsl: true, parseHtml: false) : Parse(text, null, parseOtsl: true, parseHtml: false);
         if (!HasTable(parts)) return text;
         var sb = new StringBuilder();
         foreach (var p in parts)

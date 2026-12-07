@@ -55,7 +55,7 @@ public sealed class ConfigStoreTests : IDisposable
         string T(string n) => prompts.OfType<JsonObject>().First(p => p["name"]!.GetValue<string>() == n)["text"]!.GetValue<string>();
         Assert.Equal("", M("OCR"));   // OCR プリセットは throw_mode=builtin_ocr でモデル欄は空
         Assert.Equal("glm-ocr", M("数式"));
-        Assert.Equal("hf.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF", M("表"));
+        Assert.Equal("PaddleOCR-VL-1.8", M("表"));   // 新しく入れた人は最初から内蔵エンジンの名前
         Assert.Equal("Text Recognition:", T("OCR"));
         Assert.Equal("Formula Recognition:", T("数式"));
         Assert.Equal("Table Recognition:", T("表"));

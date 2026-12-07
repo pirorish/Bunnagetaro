@@ -65,6 +65,7 @@ public partial class MainWindow : Window
         _quick.Binds = _binds;
         _settingsPage = new Pages.SettingsPage(_cfg, ShowLogPage, SetStatus);
         _settingsPage.AfterSave = _throw.AfterRunCfgChange;   // モデル・URL・載せ方が変わったら載せ直し
+        _settingsPage.EngineChanged = _throw.AfterEngineChanged;   // 持ち運び版: 内蔵エンジン↔Ollama を替えた時に前提を測り直す
         _binds.Fields = _settingsPage;
         _session.SettingsView = _settingsPage;
         _throw.ModelList = _settingsPage;

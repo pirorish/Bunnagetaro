@@ -487,7 +487,7 @@ public partial class AnswerView
         try
         {
             parts = TableText.MayContainTable(model, otsl, _convertHtmlTable, _convertMarkdown)
-                ? TableText.Parse(model, null, otsl, _convertHtmlTable, _convertMarkdown)
+                ? ParseTableParts(model, null, otsl)
                 : new List<AnswerPart> { new TextPart(model) };
         }
         catch { parts = new List<AnswerPart> { new TextPart(model) }; }

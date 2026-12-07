@@ -36,7 +36,7 @@ public class ThirdPartyNoticesTests
         Assert.Contains("ONNX Runtime", text);
         Assert.Contains("PP-OCRv6", text);
         Assert.Contains("DirectML", text);
-        Assert.Contains("PP-DocLayoutV3", text);
+        Assert.Contains("PP-DocLayoutV4", text);
     }
 
     [Fact]

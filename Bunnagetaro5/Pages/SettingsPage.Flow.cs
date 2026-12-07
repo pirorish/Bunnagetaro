@@ -53,7 +53,7 @@ public partial class SettingsPage
         _layUse.Checked += (_, _) => { if (!_filling) { CommitGenBool("builtin_ocr_layout", true); UpdateFlowDim(); } };
         _layUse.Unchecked += (_, _) => { if (!_filling) { CommitGenBool("builtin_ocr_layout", false); UpdateFlowDim(); } };
         _layBody = new StackPanel { Name = "FlowLayoutBody" };
-        _layBody.Children.Add(new SettingRow(Lang.T("モデル", "Model"), "", ModelLabel(Lang.T("PP-DocLayoutV3（内蔵）", "PP-DocLayoutV3 (built-in)"), "LayoutModelLabel")).AsGrouped());
+        _layBody.Children.Add(new SettingRow(Lang.T("モデル", "Model"), "", ModelLabel(Lang.T("PP-DocLayoutV4（内蔵）", "PP-DocLayoutV4 (built-in)"), "LayoutModelLabel")).AsGrouped());
 
         var layExp = new StackPanel();
         _layoutTextBgChk = MakeSwitch("LayoutTextBgChk", _cfg.Settings.LayoutTextBg);

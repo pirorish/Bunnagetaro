@@ -6952,14 +6952,46 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
-8. PP-DocLayoutV3 layout analysis model (PaddlePaddle/PP-DocLayoutV3, ONNX conversion AlexTransformer/PP-DocLayoutV3-onnx)
+8. PP-DocLayoutV4 layout analysis model (PaddlePaddle/PP-DocLayoutV4_onnx)
 --------------------------------------------------------------------------------
 Copyright (c) PaddlePaddle Authors. All Rights Reserved.
-Source (original model): https://huggingface.co/PaddlePaddle/PP-DocLayoutV3
-Source (ONNX conversion used here): https://huggingface.co/AlexTransformer/PP-DocLayoutV3-onnx
-        (revision 504ba2bdc97c81ecdc92f4540ea6b6d6b1c0aacb, inference.onnx,
-         SHA256 bc307c102a52a10eedf20f36a03df384b8eb2224beb2e5e716c581901a8f0b61)
+Source (original model): https://huggingface.co/PaddlePaddle/PP-DocLayoutV4
+Source (official ONNX): https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx
+        (revision 70eac53301e3c064b848e7c9ec89b30a6f8d65ff, inference.onnx,
+         SHA256 88729081d05408c7435a0c8766dc62f03d655767cca220bae00742e7a0cdf49a)
 Licensed under the Apache License, Version 2.0 (the "License"); the full text of the
 License is reproduced in section 6 above.
-The model file (Models\pp-doclayoutv3\layout.onnx) is distributed unmodified
+The model file (Models\pp-doclayoutv4\layout.onnx) is distributed unmodified
 (renamed from the repository's inference.onnx).
+
+--------------------------------------------------------------------------------
+9. llama.cpp (ggml-org/llama.cpp)
+--------------------------------------------------------------------------------
+Both editions (normal and portable) bundle the llama.cpp server
+(Engine\llama\llama-server.exe and its DLLs), release b13026, Windows Vulkan x64 build.
+Source: https://github.com/ggml-org/llama.cpp
+        (llama-b13026-bin-win-vulkan-x64.zip,
+         SHA256 71bd2f346378356ce0bc47fad524d366e6a1e24b6d1d3271f88e5a58ea4143b0)
+The files are distributed unmodified.
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

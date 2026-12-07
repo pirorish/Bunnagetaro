@@ -96,6 +96,29 @@ public sealed class AnswerTableTests : IDisposable
 
     // ---------------- 組み替え
 
+    /// <summary>列の星は合計1で渡す。合計が100を超えると最後の列が細くつぶれ、長い文が縦書きのように折り返していた</summary>
+    [Fact]
+    public void J186_列の幅は合計1の星で渡し_最後の長い列もつぶれない()
+    {
+        const string otsl = "<fcel>01. コーディング (18)<fcel>Qwen3-Coder-Next / Devstral Small 2<fcel>Mellum2.1 (12B MoE) / Seed-Coder 8B<fcel>長文エージェント編集はKVキャッシュ容量を事前計算する<nl>"
+            + "<fcel>02. 推論・証明 (16)<fcel>gpt-oss-20b / Goedel-Prover-V2 32B<fcel>Phi-4-mini-reasoning (3.8B)<fcel>小型推論モデルはプロンプト形式への感度が高い<nl>";
+        OnSta(() =>
+        {
+            var v = NewView(1400);
+            v.ShowFinal(otsl);
+            Settle(v);
+            var t = Assert.Single(Tables(v));
+            Assert.All(t.Columns, c => Assert.Equal(GridUnitType.Star, c.Width.GridUnitType));
+            Assert.Equal(1.0, t.Columns.Sum(c => c.Width.Value), 6);
+            // 最後の列の文は、幅が割合どおりなら1行で収まる（つぶれると何行にも折り返す）
+            var cell = t.RowGroups[0].Rows[0].Cells[3];
+            double top = cell.ContentStart.GetCharacterRect(LogicalDirection.Forward).Top;
+            double bottom = cell.ContentEnd.GetCharacterRect(LogicalDirection.Backward).Bottom;
+            double lineH = cell.ContentStart.GetCharacterRect(LogicalDirection.Forward).Height;
+            Assert.True(bottom - top < lineH * 1.5, $"最後の列が折り返している: 高さ {bottom - top:F0} / 1行 {lineH:F0}");
+        });
+    }
+
     [Fact]
     public void 流している間は文字のまま_出し終わった後だけ表になる()
     {
@@ -213,6 +236,31 @@ public sealed class AnswerTableTests : IDisposable
                 var r1 = longCell.ContentEnd.GetCharacterRect(LogicalDirection.Backward);
                 Assert.True(r1.Top > r0.Top + 2, $"width={w}");
             }
+        });
+    }
+
+    [Fact]
+    public void J188_区画で読んだログのカードは1行ずつ表にし_表どうしも見出しもつながらない()
+    {
+        // 区画の答え（1行＝1区画）: 見出し・5列の表・見出し・4列の表・4列の表（隣り合う）
+        string t1 = "<fcel>ID<fcel>Owner<fcel>Due<fcel>Status<fcel>Notes<nl><fcel>A-01<fcel>Sato<fcel>Jan 12<fcel>Done<fcel>Long note text<nl>";
+        string t2 = "<fcel>Month<fcel>Units<fcel>Revenue<fcel>Change<nl><fcel>January<fcel>1,240<fcel>$18,600<fcel>+4%<nl>";
+        string t3 = "<fcel>Host<fcel>CPU<fcel>Memory<fcel>Disk<nl><fcel>web-1<fcel>32%<fcel>61%<fcel>48%<nl>";
+        string text = "Table 1\n" + t1 + "\nTable 2. Monthly sales\n" + t2 + "\n" + t3;
+        OnSta(() =>
+        {
+            EnsureApp();
+            var v = new AnswerView { LogMode = true, LogLayout = true };
+            v.LogText = text;
+            var tables = Tables(v);
+            Assert.Equal(3, tables.Length);
+            Assert.Equal(new[] { 5, 4, 4 }, tables.Select(x => x.Columns.Count).ToArray());
+            Assert.Contains("Table 2. Monthly sales", AllText(v));   // 表の間の見出しが消えない
+            // 区画でないカード（使い回し）は今まで通り全体を1つの文で探す
+            v.LogLayout = false;
+            Assert.True(Tables(v).Length < 3);
+            v.LogLayout = true;
+            Assert.Equal(3, Tables(v).Length);
         });
     }
 

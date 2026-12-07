@@ -14,7 +14,7 @@ internal interface IModelListView
 /// <summary>
 /// 起動時・窓を開いた時・モデルを変えた時の、AIまわりの準備と前提チェック。
 /// どれもUIを止めない（async）。失敗してもぶん投げ自体は止めない。
-/// </summary>
+    /// </summary>
 internal sealed partial class ThrowController
 {
     /// <summary>本番の既定。テストプロジェクトは ModuleInitializer で false にして、
@@ -82,6 +82,7 @@ internal sealed partial class ThrowController
     /// <summary>localhost 以外のAIホストへ勝手に何GBも積まないための門番（_ai_is_local）</summary>
     private static bool AiIsLocal(JsonObject cfg)
     {
+        if (LocalEngine.Active is not null) return true;   // 持ち運び版の内蔵エンジンはこの PC の中
         var host = ConfigStore.SafeHost(OllamaClient.BaseOf(cfg));
         return host is "localhost" or "127.0.0.1" or "::1" or "[::1]";
     }
@@ -176,6 +177,16 @@ internal sealed partial class ThrowController
     }
 
     // ---------------- 設定が変わった時: 前のモデルを降ろして新しいのを載せる（_switch_model） ----------------
+
+    /// <summary>持ち運び版で内蔵エンジン↔Ollama を替えた時。載せているモデルの控えを忘れ、導入済み一覧と前提を測り直す</summary>
+    internal void AfterEngineChanged()
+    {
+        _activeModel = "";
+        _modelsReady = false;
+        _ = StartupModelsAsync();
+        _ = EnvProbeAsync();
+    }
+
 
     /// <summary>
     /// 設定ページ・バーのプリセット切替で設定を書いた後に呼ぶ（_after_run_cfg_change）。
@@ -274,11 +285,12 @@ internal sealed partial class ThrowController
             var info = await OllamaClient.GetTagInfoAsync(OllamaClient.BaseOf(cfg));
             string model = ConfigStore.NodeToStr(cfg["model"]).Trim();
             if (model.Length == 0) problem = Lang.T("モデル未選択", "No model selected");
-            else if (!OllamaClient.ModelInstalled(model, info.Keys))
+            else if (!OllamaClient.ModelInstalled(LocalEngine.Active is not null ? LocalCatalog.Canonical(model) : model, info.Keys))
             {
                 problem = Lang.T("モデル未導入", "Model not installed");
                 AppLog.Warning(Lang.T("前提チェック: " + model + " は導入済み一覧にない（導入済み: ", "Prerequisite check: " + model + " is not in the installed list (installed: ") +
-                               (info.Count == 0 ? Lang.T("0件", "0") : string.Join(", ", info.Keys.OrderBy(k => k, StringComparer.Ordinal))) + Lang.T("）。入れ方: ollama pull ", "). Install with: ollama pull ") + model);
+                               (info.Count == 0 ? Lang.T("0件", "0") : string.Join(", ", info.Keys.OrderBy(k => k, StringComparer.Ordinal))) + (LocalEngine.Active is not null ? Lang.T("）。設定の「モデル」で入れてください: ", "). Install it in Settings > Models: ") : Lang.T("）。入れ方: ollama pull ", "). Install with: ollama pull ")) + model
+                               + (LocalCatalog.MismatchHint(model, LocalEngine.Active is not null) is { } hint ? " / " + hint : ""));   // 名前がエンジンに合わない時は、代わりの名前を言う（プリセットは書き換えない）
             }
             else
             {

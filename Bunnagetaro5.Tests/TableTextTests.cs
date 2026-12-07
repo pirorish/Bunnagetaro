@@ -227,4 +227,17 @@ public sealed class TableTextTests
         Assert.Equal((0, 0, 1, 1), (y.Row, y.Col, y.RowSpan, y.ColSpan));
         Assert.Equal("2024\t2025\nQ2\tQ1", s.ToTsv());
     }
+
+    [Fact]
+    public void J188_ParseByLine_行ごとに別の表_表の無い行は1つの文にまとまる()
+    {
+        string a = "<fcel>a<fcel>b<nl><fcel>1<fcel>2<nl>";
+        string b = "<fcel>x<fcel>y<fcel>z<nl>";
+        var parts = TableText.ParseByLine("head1\nhead2\n" + a + "\nmid\n" + b + "\n" + a + "\ntail");
+        var kinds = parts.Select(p => p is TablePart ? "T" : ((TextPart)p).Text).ToArray();
+        Assert.Equal(new[] { "head1\nhead2", "T", "mid", "T", "T", "tail" }, kinds);
+        Assert.Equal(new[] { 2, 3, 2 }, parts.OfType<TablePart>().Select(t => t.Grid.Cols).ToArray());
+        // 全体を1つの文で探す Parse では、列の数の違う表が1つとして読まれて表にならない（直す前の壊れ方）
+        Assert.False(TableText.HasTable(TableText.Parse(a + "\nmid\n" + b)));
+    }
 }

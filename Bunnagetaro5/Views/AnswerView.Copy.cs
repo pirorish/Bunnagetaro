@@ -170,11 +170,11 @@ public partial class AnswerView
         // 見えている形でコピーする: HTML の表の変換が OFF なら OTSL は HTML の文字にして（表は組まない）
         bool otslAsHtmlText = _convertOtslTable && !_convertHtmlTable;
         if (otslAsHtmlText && TableText.MayContainTable(all, parseOtsl: true, parseHtml: false))
-            return (Xform(TableText.OtslToHtmlText(all).Trim()), null);
+            return (Xform(TableText.OtslToHtmlText(all, _logByLine).Trim()), null);
         bool otsl = _convertOtslTable && !otslAsHtmlText;
         if (TableText.MayContainTable(all, otsl, _convertHtmlTable, _convertMarkdown))
         {
-            var parts = TableText.Parse(all, null, otsl, _convertHtmlTable, _convertMarkdown);
+            var parts = ParseTableParts(all, null, otsl);
             if (TableText.HasTable(parts))
                 return TableText.ToClipboard(parts, Xform, _convertLatexMath);
         }

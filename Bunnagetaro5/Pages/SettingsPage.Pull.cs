@@ -17,13 +17,25 @@ public partial class SettingsPage
     /// <summary>既定モデル欄の1件。SizeJa/SizeEn は入れる前に出す目安（空なら入っているときだけ実際の大きさを出す）。</summary>
     private sealed record RecModel(string Key, string TitleJa, string TitleEn, string Model, string SizeJa, string SizeEn);
 
-    private static readonly RecModel[] RecModels =
+    private static readonly RecModel[] NormalRecModels =
     {
         new("0", "翻訳（PLaMo 3 Translate 0.8B）", "Translate (PLaMo 3 Translate 0.8B)", "hf.co/pfnet/plamo-3-translate-0.8b-GGUF:Q4_K_M", "約 0.6 GB", "~0.6 GB"),
         new("1", "翻訳（PLaMo 3 Translate 2B・精度重視）", "Translate (PLaMo 3 Translate 2B, high accuracy)", "hf.co/pfnet/plamo-3-translate-2b-GGUF:Q4_K_M", "約 1.8 GB", "~1.8 GB"),
         new("2", "OCR・数式", "OCR / Formula", "glm-ocr", "", ""),
         new("3", "表", "Table", "hf.co/PaddlePaddle/PaddleOCR-VL-1.6-GGUF", "", ""),
     };
+
+    /// <summary>内蔵エンジンの既定モデル（内蔵エンジンの一覧そのまま。翻訳 0.8B・2B、OCR・数式、表。Hugging Face から models へ落とす）</summary>
+    private static readonly RecModel[] PortableRecModels =
+    {
+        new("0", "翻訳（PLaMo 3 Translate 0.8B）", "Translate (PLaMo 3 Translate 0.8B)", LocalCatalog.TranslateSmall.Name, LocalCatalog.TranslateSmall.SizeJa, LocalCatalog.TranslateSmall.SizeEn),
+        new("1", "翻訳（PLaMo 3 Translate 2B・精度重視）", "Translate (PLaMo 3 Translate 2B, high accuracy)", LocalCatalog.TranslateLarge.Name, LocalCatalog.TranslateLarge.SizeJa, LocalCatalog.TranslateLarge.SizeEn),
+        new("2", "OCR・数式（GLM-OCR）", "OCR / Formula (GLM-OCR)", LocalCatalog.Ocr.Name, LocalCatalog.Ocr.SizeJa, LocalCatalog.Ocr.SizeEn),
+        new("3", "表（PaddleOCR-VL-1.8）", "Table (PaddleOCR-VL-1.8)", LocalCatalog.Table.Name, LocalCatalog.Table.SizeJa, LocalCatalog.Table.SizeEn),
+    };
+
+    /// <summary>いまのエンジンの既定モデル（内蔵エンジンは内蔵の一覧、Ollama は今まで通り4つ）</summary>
+    private RecModel[] RecModels => UsingBuiltinEngine ? PortableRecModels : NormalRecModels;
 
     /// <summary>既定モデルの1行ぶんの部品。</summary>
     private sealed class RecRowUi
@@ -168,9 +180,10 @@ public partial class SettingsPage
                 FontSize = 12, Foreground = SettingRow.SubtleBrush(), TextWrapping = TextWrapping.Wrap,
             },
         });
+        // 内蔵エンジンは「ほかのモデル」（名前で入れる）を出さない（部品は作る。ほかの所が触るので）
         var otherWrap = MakeExpertWrap(otherBox, withTopDivider: true);
         otherWrap.Name = "OtherModelsExpertWrap";
-        items.Add(otherWrap);
+        if (!UsingBuiltinEngine) items.Add(otherWrap);
 
         var card = MakeGroupCard(items.ToArray());
 
