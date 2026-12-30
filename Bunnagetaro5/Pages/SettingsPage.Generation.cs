@@ -53,7 +53,7 @@ public partial class SettingsPage
     /// <summary>拒否が出たとき、ぶん投げ方の欄だけ新しい値に合わせる</summary>
     public void SyncOcrOnly(bool enabled)
     {
-        // 文字起こし＝前処理する・AI処理する、画像そのまま＝前処理しない・AI処理する
+        // 修正J123: 文字起こし＝前処理する・AI処理する、画像そのまま＝前処理しない・AI処理する
         _filling = true;
         _preUse.IsChecked = enabled;
         _aiUse.IsChecked = true;
@@ -67,7 +67,7 @@ public partial class SettingsPage
         try
         {
             var names = _pitems.Select(p => S(p["name"])).ToList();
-            _presetCb.ItemsSource = names;   // ［グローバル設定］は無くした
+            _presetCb.ItemsSource = names;   // 修正J121: ［グローバル設定］は無くした
             _presetCb.SelectedIndex = Math.Clamp(_pcur, 0, _pitems.Count - 1);
 
             string name = "";
@@ -80,7 +80,7 @@ public partial class SettingsPage
                 _modelCb.Text = ConfigStore.PresetModel(item);
             }
 
-            // プリセットはいつも自分の設定を持つ（足りないキーは今の値で埋める）
+            // 修正J121: プリセットはいつも自分の設定を持つ（足りないキーは今の値で埋める）
             FillGen(ConfigStore.PresetSettingsFrom(_cfg.Root, have ? item["settings"] : null));
 
             _resetBtn.IsEnabled = ConfigStore.DefaultPresetIndexOf(name) >= 0;
@@ -93,7 +93,7 @@ public partial class SettingsPage
 
     private void UpdateScope()
     {
-        // グローバル設定を無くしたので、生成の欄はいつも選んでいるプリセットの設定
+        // 修正J121: グローバル設定を無くしたので、生成の欄はいつも選んでいるプリセットの設定
         _genBox.IsEnabled = true;
         _genBox.Opacity = 1.0;
         UpdateFlowDim();
@@ -112,7 +112,7 @@ public partial class SettingsPage
         string vlmPrompt = S(src["ocr_vlm_prompt"]);
         _ocrVlmPromptBox.Text = vlmPrompt.Trim().Length > 0 ? vlmPrompt : ConfigStore.OcrPresetText;
 
-        FillFlow(src);   // 1 レイアウト判定・2 前処理・3 AI処理 の箱
+        FillFlow(src);   // 修正J123: 1 レイアウト判定・2 前処理・3 AI処理 の箱
 
         string sz = S(src["builtin_ocr_size"]).Trim();
         _builtinSizeCb.SelectedIndex = sz == BuiltinOcr.SizeMedium ? 1 : 0;
@@ -133,7 +133,7 @@ public partial class SettingsPage
         foreach (var n in _genNums) n.Load(src);
     }
 
-    /// <summary>生成の欄が書く場所（選んでいるプリセットの settings。からいつもこれ）</summary>
+    /// <summary>生成の欄が書く場所（選んでいるプリセットの settings。修正J121 からいつもこれ）</summary>
     private JsonObject? GenScope()
     {
         if (_filling) return null;
@@ -216,7 +216,7 @@ public partial class SettingsPage
         place = place == "outside" ? "outside" : "inside";
         if (!TryCurPreset(out var item)) return false;
         bool ok = true;
-        // プリセットはいつも自分の設定を持つ
+        // 修正J121: プリセットはいつも自分の設定を持つ
         item["use_global"] = false;
         if (item["settings"] is not JsonObject st)
         {
@@ -298,7 +298,7 @@ public partial class SettingsPage
         if (!TryCurPreset(out var item)) return;
         item["name"] = _presetCb.Text;
         item["text"] = _instrBox.Text;
-        item["use_global"] = false;   // 
+        item["use_global"] = false;   // 修正J121
     }
 
     private void OnInstrDebounceTick(object? sender, EventArgs e)
@@ -339,7 +339,7 @@ public partial class SettingsPage
             if (name == "") { Note(Lang.T("名前が空です。名前の欄を直してください", "The name is empty. Please fix the name")); return false; }
             if (text == "") { Note(Lang.T("「" + name + "」の指示が空です。空の指示ではぶん投げられません", "\"" + name + "\" has no instructions. A preset needs instructions to run")); return false; }
             if (!used.Add(name)) { Note(Lang.T("名前が重複しています（" + name + "）", "Duplicate name (" + name + ")")); return false; }
-            // プリセットはいつも自分の設定を持つ（use_global は前の版との行き来のため false で書く）
+            // 修正J121: プリセットはいつも自分の設定を持つ（use_global は前の版との行き来のため false で書く）
             var it = new JsonObject { ["name"] = name, ["text"] = text, ["use_global"] = false, ["model"] = ConfigStore.PresetModel(p) };
             it["settings"] = ConfigStore.PresetSettingsFrom(_cfg.Root, p["settings"]);
             items.Add(it);
@@ -360,7 +360,7 @@ public partial class SettingsPage
         SaveSoon();
 
         // 整えた名前だけを欄へ映す（設定の欄は描き直さない）
-        // 前はグローバルの画面の時は映さなかった
+        // 修正J121: 前はグローバルの画面の時は映さなかった
         {
             _filling = true;
             try

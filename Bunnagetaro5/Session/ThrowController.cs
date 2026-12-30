@@ -31,7 +31,13 @@ internal interface IThrowOps
     /// <summary>内蔵 OCR の段落の位置を解答欄と帯へ渡す（null は位置の反映をやめる）</summary>
     /// <summary>段落（区画）の位置を渡す。区画がある時は、文字を待たずに今の置き場所の窓を出す（撮影中は黙る）</summary>
     void SetLayout(IReadOnlyList<OcrBlock>? blocks, bool capturePending = false);
-    /// <summary>位置の反映で、n 番目の区画の答えが出来上がった（その区画だけ表などへ組み替える）</summary>
+    /// <summary>スクショモード: 撮った画像の書き込みの層を窓の中に出す（出せなければ false。修正J226）</summary>
+    bool ShowMark(Views.MarkSurface s) => false;
+    /// <summary>スクショモード: 書き込みの層を下ろす（fade=true なら絵のまま薄れてから下ろす）</summary>
+    void ClearMark(bool fade = false) { }
+    /// <summary>キャプチャ窓の縁の太さ（物理px。撮った範囲が窓の中のどこから始まるか）</summary>
+    int CaptureInsetPx => CaptureWindow.BorderPx;
+    /// <summary>位置の反映で、n 番目の区画の答えが出来上がった（その区画だけ表などへ組み替える。修正J187）</summary>
     void LayoutRegionDone(int index) { }
 }
 
@@ -46,7 +52,8 @@ internal sealed partial class ThrowController
     private readonly ConfigStore _cfg;
     private readonly LogStore _store;
     private readonly Pages.LogPage _logPage;
-    private readonly Action<string> _setStatus;
+    internal delegate void StatusWriter(string msg, string? fullText = null);
+    private readonly StatusWriter _setStatus;
     private readonly IThrowOps _ops;
     private readonly Dispatcher _dispatcher;
 
@@ -88,7 +95,7 @@ internal sealed partial class ThrowController
 
 
     public ThrowController(ConfigStore cfg, LogStore store, Pages.LogPage logPage, StatusModel status,
-                           IThrowOps ops, Action<string> setStatus, Dispatcher dispatcher)
+                           IThrowOps ops, StatusWriter setStatus, Dispatcher dispatcher)
     {
         _cfg = cfg;
         _store = store;
@@ -122,6 +129,7 @@ internal sealed partial class ThrowController
     internal bool AutoFire()
     {
         if (!AutoAllowed()) return false;
+        if (MarkModeNow()) return false;   // スクショモードは手で撮った時だけ（画面が変わるたびに撮り直さない。修正J224）
         if (!Status.Busy)
         {
             TranslateNow("auto");
@@ -165,6 +173,7 @@ internal sealed partial class ThrowController
         _stPartial = "";
         _stThink = "";
         Status.Thinking = false;
+        FlushMark(MarkClear.Immediate);   // 出していたスクショ（スクショモード）は、その時の姿でログに残して下ろす（修正J226）
         _ops.BeginRun();   // 案内を下ろし、前の答えを空にして解答欄を撮影前に即隠す（人が閉じるときのフェードとは別）
         IntPtr hwnd = new WindowInteropHelper(cap).Handle;
         // 設定は積んだ瞬間のスナップショット（ワーカー側で設定を読まない・書かない）
@@ -180,6 +189,7 @@ internal sealed partial class ThrowController
     internal void CancelOnQuit(int waitMs = 1500)
     {
         _quitting = true;
+        FlushMarkOnQuit(waitMs);   // 出していたスクショ（スクショモード）をログに残す（修正J226）
         if (Status.Busy) CancelTranslate();
         var t = _workerTask;
         if (t is not null && !t.IsCompleted)
@@ -361,6 +371,12 @@ internal sealed partial class ThrowController
                 // 黒チェックを通った写真だけ使い回しに覚える（黒い映像を次の問いへ添えない）
                 Ui(() => _lastImg = img);
             }
+            // スクショモード: AI に投げず、撮った画像を窓の中に出して書き込めるようにする（修正J224・J226）
+            if (kind != "follow" && TranslatePipeline.ThrowModeOf(cfg) == ConfigStore.ThrowModeMark)
+            {
+                await MarkAsync(img, rectNow, kind, cfg, t0, capRef);
+                return;
+            }
             {
                 // SendPrep と PNG エンコードは 1 回だけ行い、entries.json 等の書き出しは裏へ回して送信開始を先へ進める
                 var prepared = ImagePrep.SendPrep(img);
@@ -381,7 +397,7 @@ internal sealed partial class ThrowController
                     ? TranslatePipeline.BuiltinOcrModelOf(cfg)
                     : CfgStr(cfg, "model");
                 (entry, persistTask) = _store.AddPendingDeferred(
-                    img, logModel, kind, extra, prepared, sendPng);
+                    img, logModel, kind, extra, prepared, sendPng, shotsCfg: cfg);
                 _ = persistTask.ContinueWith(_ => Ui(() =>
                 {
                     _logPage.AppendLiveCard(entry!);
@@ -472,11 +488,7 @@ internal sealed partial class ThrowController
                     // （起動直後に Ollama がまだ立っていなかった時、ぶん投げ1本で状態欄の文言が元に戻る）
                     Status.EnvProblem = "";
                     // 完了の一言。追加の問いは「追加の問い」と分かるように
-                    var kindLabel = kind == "follow" ? Lang.T("追加", "follow-up") : kind == "auto" ? Lang.T("自動", "auto") : Lang.T("手動", "manual");
-                    var doneNote = diag.TryGetValue("truncated", out var tr) && tr is string trReason && trReason.Length > 0
-                        ? Lang.T($"完了（{kindLabel}・上限で打ち切り）", $"Done ({kindLabel}, stopped at the limit)")
-                        : Lang.T($"完了（{kindLabel}）", $"Done ({kindLabel})");
-                    _setStatus(doneNote);
+                    _setStatus(DoneNote(kind, diag));
                     // 自動コピーの文言は状態欄を書き換えない（結果の見え方を優先）
                     if (CfgBool(cfg, "clip_answer", false) && text.Trim().Length > 0)
                     {
@@ -581,14 +593,21 @@ internal sealed partial class ThrowController
                 _logPage.RefreshOrAppend(entry);
                 _answerText = "";   // 失敗時は問いの対手を空へ戻す（drainと同じ）
                 _answerEntry = null;
-                _setStatus(Lang.T("ぶん投げ失敗: ", "Failed: ") + (msg.Length > 60 ? msg[..60] : msg));
+                ShowFailureStatus(msg);
                 _ops.HideAnswers();
             });
         }
         else
         {
-            Ui(() => _setStatus(Lang.T("ぶん投げ失敗: ", "Failed: ") + (msg.Length > 60 ? msg[..60] : msg)));
+            Ui(() => ShowFailureStatus(msg));
         }
+    }
+
+    internal void ShowFailureStatus(string msg)
+    {
+        string prefix = Lang.T("ぶん投げ失敗: ", "Failed: ");
+        if (msg.Length > 60) _setStatus(prefix + msg[..60] + "…", prefix + msg);
+        else _setStatus(prefix + msg);
     }
 
     private void WarnResult(string msg)
@@ -604,6 +623,19 @@ internal sealed partial class ThrowController
     {
         if (_quitting || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished) return;
         _dispatcher.Invoke(a);
+    }
+
+    /// <summary>完了の一言（状態欄）。追加の問いは「追加」と分かるように。上限で打ち切った時と、
+    /// 2段の処理で1段目（文字起こし）に失敗して画像を2段目へ直接送った時は、それも言う（J209: 前はログにしか出なかった）</summary>
+    internal static string DoneNote(string kind, IReadOnlyDictionary<string, object?> diag)
+    {
+        var kindLabel = kind == "follow" ? Lang.T("追加", "follow-up") : kind == "auto" ? Lang.T("自動", "auto") : Lang.T("手動", "manual");
+        var parts = new List<string> { kindLabel };
+        if (diag.TryGetValue("pipeline", out var pl) && pl is string p && p == "ocr_fallback_direct")
+            parts.Add(Lang.T("文字起こし（1段目）に失敗したので、画像を直接送りました", "transcription (step 1) failed, so the image was sent directly"));
+        if (diag.TryGetValue("truncated", out var tr) && tr is string trReason && trReason.Length > 0)
+            parts.Add(Lang.T("上限で打ち切り", "stopped at the limit"));
+        return Lang.T($"完了（{string.Join("・", parts)}）", $"Done ({string.Join(", ", parts)})");
     }
 
     private static string CfgStr(JsonObject o, string k, string def = "") =>

@@ -91,7 +91,7 @@ public class SettingsSyncTests : IDisposable
         var session = new CaptureSession(cfg, owner, status, _ => { }, () => "");
         var store = new LogStore(_paths);
         var logPage = new LogPage(store, _ => { }, () => PanelStyle.From(cfg));
-        session.Throw = new ThrowController(cfg, store, logPage, status, session, _ => { }, owner.Dispatcher);
+        session.Throw = new ThrowController(cfg, store, logPage, status, session, (_, _) => { }, owner.Dispatcher);
         return session;
     }
 

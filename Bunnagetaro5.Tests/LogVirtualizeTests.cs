@@ -47,14 +47,7 @@ public class LogVirtualizeTests : IDisposable
     {
         OnSta(() =>
         {
-            if (Application.Current is null)
-            {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-            }
+            TestUtil.EnsureAppResources();
             var store = new LogStore(_paths);
             for (int i = 0; i < 60; i++)
                 store.InsertAndDump(new JsonObject

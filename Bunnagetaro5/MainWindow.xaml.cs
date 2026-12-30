@@ -55,6 +55,10 @@ public partial class MainWindow : Window
         // entries.json の読み込み・pending後始末・孤児画像掃除はここで済む
         Icon = AppIcon.Window();   // タスクバー・Alt+Tab のアイコン
         _store = new LogStore(paths);
+        // 「スクショの控えを残す」（save_shots）。ぶん投げは撮った時の設定の写しを渡す。それが無い経路は今の設定
+        // （移植の時からここがつながっておらず、オンにしても控えが残らなかった）
+        _store.ShotsCfg = () => _cfg.EffectiveConfig();
+        ShotArchive.AppVersion = AppVersion.Text;
         _logPage = new Pages.LogPage(_store, SetStatus, () => Services.PanelStyle.From(_cfg));
         _session = new CaptureSession(_cfg, this, Status, SetStatus, () => StatusText.Text);
         _throw = new ThrowController(_cfg, _store, _logPage, Status, _session, SetStatus, Dispatcher);
@@ -71,6 +75,7 @@ public partial class MainWindow : Window
         _throw.ModelList = _settingsPage;
         _settingsPage.RegRequest = _binds.Start;     // 「登録」→ 次に押された入力を掴まえる
         _settingsPage.ClearRequest = _binds.Clear;   // 「解除」も消す（Applyでフックも即追従）
+        _settingsPage.CheckUpdateRequested = onDesc => _ = CheckForUpdatesAsync(manual: true, onDesc);
         _session.AutoMode = _cfg.Settings.Mode == "auto";
         PageArea.Children.Add(_logPage);
         UpdatePageMarks();
@@ -130,6 +135,7 @@ public partial class MainWindow : Window
         // AIまわりの準備（モデルの一覧読み・温め・前提チェック）。窓ができた後の 900/1100/1400ms
         _throw.InitRunKey();
         _loadedInit += () => _throw.ScheduleEnvChecks();
+        _loadedInit += ScheduleStartupUpdateCheck;
         Loaded += (_, _) => RunLoadedInit();
 
         // タスクトレイのアイコン（部品が全部できてから。閉じる時に OnClosed で外す）
@@ -345,22 +351,28 @@ public partial class MainWindow : Window
     // ---------------- ステータス ----------------
 
     /// <summary>状態欄へ一言出す。12秒たつと監視中/待機中へ戻る。バーの2行目にも同じ言葉を出す</summary>
-    public void SetStatus(string msg)
+    public void SetStatus(string msg) => SetStatus(msg, null);
+
+    private void SetStatus(string msg, string? fullText)
     {
-        Status.Set(msg);
-        StatusText.Text = msg;
-        _session.SetBarStatus(msg);
+        Status.Set(msg, fullText);
+        ShowStatus(msg, fullText);
     }
 
     private void TickStatus()
     {
-        string msg = Status.Tick();
-        StatusText.Text = msg;
-        _session.SetBarStatus(msg);   // 2行目は同じ言葉が並ぶ（bar_refresh_status と同じ）
+        string msg = Status.Tick(out var fullText);
+        ShowStatus(msg, fullText);
+    }
+
+    private void ShowStatus(string msg, string? fullText)
+    {
+        ChromeBar.DisplayStatus(StatusText, msg, fullText);
+        _session.SetBarStatus(msg, fullText);
     }
 
     /// <summary>自動トリガが有効か。バーのトグルで mode が切り替わる</summary>
-    private bool TriggerEnabled() => !_closing && _session.AutoMode && Status.CaptureOpen;
+    private bool TriggerEnabled() => !_closing && _session.AutoMode && !_session.MarkMode && Status.CaptureOpen;
 
     /// <summary>trig_* を毎巡回読み直す（Python の mtime ホットリロードの代わり。
     /// 設定ページと同じ値をメモリから読むだけ）。範囲外は TrigParams.From でclamp</summary>
@@ -483,10 +495,100 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---------------- アプリ内アップデート（修正J234） ----------------
+
+    /// <summary>テストで起動時の外部通信を止めるための既定値（TestInit が false にする）</summary>
+    internal static bool StartupUpdateCheckDefault = true;
+    internal bool StartupUpdateCheck { get; set; } = StartupUpdateCheckDefault;
+    /// <summary>テストで差し替える更新確認関数</summary>
+    internal Func<CancellationToken, Task<AppUpdater.CheckResult>> UpdateChecker { get; set; } = AppUpdater.CheckAsync;
+    /// <summary>テスト用: 新しい版が見つかった時の通知フック（設定時はモーダル窓を出さずこれを呼ぶ）</summary>
+    internal Action<AppUpdater.ReleaseInfo>? UpdateAvailableHandler { get; set; }
+    private bool _checkingUpdate;
+
+    private void ScheduleStartupUpdateCheck()
+    {
+        if (!StartupUpdateCheck || !_cfg.Settings.CheckUpdatesOnStartup) return;
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3000) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            if (!_closing && _cfg.Settings.CheckUpdatesOnStartup)
+                _ = CheckForUpdatesAsync(manual: false);
+        };
+        t.Start();
+    }
+
+    internal async Task CheckForUpdatesAsync(bool manual, Action<string>? onStatus = null)
+    {
+        if (_checkingUpdate || _closing) return;
+        _checkingUpdate = true;
+        try
+        {
+            if (manual)
+            {
+                string checking = Lang.T("アップデートを確認しています…", "Checking for updates…");
+                SetStatus(checking);
+                onStatus?.Invoke(checking);
+            }
+            var res = await UpdateChecker(_closeCts.Token);
+            if (_closing) return;
+            if (!res.Success)
+            {
+                if (manual)
+                {
+                    string err = res.ErrorMessage ?? Lang.T("更新を確認できませんでした", "Could not check for updates");
+                    SetStatus(err);
+                    onStatus?.Invoke(err);
+                }
+                return;
+            }
+            if (!res.HasUpdate || res.Release is null)
+            {
+                if (manual)
+                {
+                    string latest = Lang.T($"最新です（v{AppVersion.Text}）", $"Up to date (v{AppVersion.Text})");
+                    SetStatus(latest);
+                    onStatus?.Invoke(latest);
+                }
+                return;
+            }
+            var rel = res.Release;
+            string found = Lang.T($"新しいバージョン v{rel.Version} があります", $"New version v{rel.Version} is available");
+            SetStatus(found);
+            onStatus?.Invoke(found);
+            if (UpdateAvailableHandler is { } hook)
+            {
+                hook(rel);
+                return;
+            }
+            // 起動時チェックでトレイに隠れている時は邪魔せず、見えている時（または手動確認時）に更新窓を出す
+            if (manual || IsVisible)
+            {
+                var dlg = new Pages.UpdateWindow(rel, QuitApp) { Owner = IsVisible ? this : null };
+                dlg.ShowDialog();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warning("update: check handler failed: " + ex.Message);
+            if (manual)
+            {
+                string err = Lang.T("更新を確認できませんでした", "Could not check for updates");
+                SetStatus(err);
+                onStatus?.Invoke(err);
+            }
+        }
+        finally
+        {
+            _checkingUpdate = false;
+        }
+    }
+
     private void ShowAbout()
     {
         // 版は csproj の <Version>（αの印は付けない）。アイコンを出すため MessageBox ではなく専用の窓
-        new Pages.AboutWindow { Owner = this }.ShowDialog();
+        new Pages.AboutWindow(() => _ = CheckForUpdatesAsync(manual: true)) { Owner = this }.ShowDialog();
     }
 
     // ---------------- 小さな共通 helpers ----------------

@@ -49,12 +49,12 @@ public static partial class TranslatePipeline
         return (string.Join("\n", sys).Trim(), string.Join("\n", usr).Trim());
     }
 
-    /// <summary>ぶん投げ方（"ocr" / "image" / "builtin_ocr" / "vlm_ocr"＝修正J122）。
+    /// <summary>ぶん投げ方（"ocr" / "image" / "builtin_ocr" / "vlm_ocr"＝修正J122 / "mark"＝修正J224）。
     /// 古い cfg（throw_mode 無し）はモデル名・ocr_split_mode から補う。</summary>
     public static string ThrowModeOf(JsonObject cfg)
     {
         string tm = ConfigStore.NodeToStr(cfg["throw_mode"]).Trim();
-        if (tm is ConfigStore.ThrowModeOcr or ConfigStore.ThrowModeImage or ConfigStore.ThrowModeBuiltinOcr or ConfigStore.ThrowModeVlmOcr)
+        if (tm is ConfigStore.ThrowModeOcr or ConfigStore.ThrowModeImage or ConfigStore.ThrowModeBuiltinOcr or ConfigStore.ThrowModeVlmOcr or ConfigStore.ThrowModeMark)
             return tm;
         if (BuiltinOcr.IsBuiltin(OllamaClient.ModelOf(cfg)))
             return ConfigStore.ThrowModeBuiltinOcr;

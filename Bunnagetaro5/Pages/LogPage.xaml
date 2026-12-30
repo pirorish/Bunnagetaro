@@ -46,7 +46,8 @@
                                 ClipToBounds="True" Cursor="Hand" VerticalAlignment="Top"
                                 MaxHeight="{Binding BodyHeight}"
                                 Background="{StaticResource SurfaceHover}"
-                                MouseLeftButtonUp="Thumb_Click">
+                                MouseLeftButtonUp="Thumb_Click"
+                                Loaded="ThumbHost_Loaded" DataContextChanged="ThumbHost_DataContextChanged">
                             <Border.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="{x:Static svc:UiText.CopyScreenshot}" Click="CopyImage_Click"

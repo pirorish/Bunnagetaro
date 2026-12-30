@@ -63,7 +63,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     public int OllamaNumPredict { get => I("ollama_num_predict", 4096); set => W("ollama_num_predict", value); }
     public double OllamaTemperature { get => D("ollama_temperature", 0.0); set => W("ollama_temperature", value); }
     public int OllamaKeepAliveMin { get => I("ollama_keep_alive_min", 30); set => W("ollama_keep_alive_min", value); }
-    // 前処理（VLM）の生成の値
+    // 修正J122: 前処理（VLM）の生成の値
     public int OcrVlmNumCtx { get => I("ocr_vlm_num_ctx", 8192); set => W("ocr_vlm_num_ctx", value); }
     public int OcrVlmNumPredict { get => I("ocr_vlm_num_predict", 4096); set => W("ocr_vlm_num_predict", value); }
     public double OcrVlmTemperature { get => D("ocr_vlm_temperature", 0.0); set => W("ocr_vlm_temperature", value); }
@@ -141,6 +141,8 @@ public sealed class AppSettings : INotifyPropertyChanged
     public bool LayoutTextBg { get => B("layout_text_bg", true); set => W("layout_text_bg", value); }
     // 位置の反映の時、大きい区画の中にほぼ入っている小さい区画を捨てる（上級者。全体で1つ）
     public bool LayoutDropInside { get => B("layout_drop_inside", true); set => W("layout_drop_inside", value); }
+    /// <summary>スクショモードで、撮ったらすぐ画像をコピーし、書き込むたびに上書きする（全体で1つ・既定 OFF。修正J225）</summary>
+    public bool MarkAutoCopy { get => B("mark_auto_copy", false); set => W("mark_auto_copy", value); }
     /// <summary>設定画面で上級者モード（詳細設定）を表示するか</summary>
     public bool ExpertMode { get => B("expert_mode", false); set => W("expert_mode", value); }
     /// <summary>配信・録画（OBS 等）にキャプチャ枠・バー・解答欄を映すか（既定 false＝WDA_EXCLUDEFROMCAPTURE）</summary>
@@ -149,6 +151,8 @@ public sealed class AppSettings : INotifyPropertyChanged
     public bool CloseToTray { get => B("close_to_tray", false); set => W("close_to_tray", value); }
     /// <summary>Windows の起動時にトレイで起動する（既定 OFF）。ON の間、現ユーザーの Run に「exe --tray」を入れる</summary>
     public bool StartWithWindows { get => B("start_with_windows", false); set => W("start_with_windows", value); }
+    /// <summary>起動時に GitHub Releases で新しい版があるか確認する（既定 ON。修正J234）</summary>
+    public bool CheckUpdatesOnStartup { get => B("check_updates_on_startup", true); set => W("check_updates_on_startup", value); }
     /// <summary>「タスクトレイにしまいました」の吹き出しを出し終えたか（最初の1回だけ出す。既定 false）</summary>
     public bool TrayHintShown { get => B("tray_hint_shown", false); set => W("tray_hint_shown", value); }
     /// <summary>画面・ログの言語（auto / ja / en）。再起動で効く</summary>

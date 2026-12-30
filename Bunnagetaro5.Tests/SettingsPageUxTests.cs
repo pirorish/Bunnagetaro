@@ -84,7 +84,7 @@ public sealed class SettingsPageUxTests : IDisposable
         {
             var cfg = new ConfigStore(_paths);
             cfg.Load();
-            cfg.SetStr("engine", "ollama");   // 上級者モードの「ほかのモデル」は Ollama の時に出る
+            cfg.SetStr("engine", "ollama");   // 上級者モードの「ほかのモデル」は Ollama の時に出る（J199）
             Assert.False(cfg.Settings.ExpertMode);
 
             var page = new SettingsPage(cfg, () => { }, _ => { });
@@ -211,7 +211,7 @@ public sealed class SettingsPageUxTests : IDisposable
             var page = new SettingsPage(cfg, () => { }, _ => { });
             try
             {
-                // グローバル設定は無くした。変換の欄は選んでいるプリセットの設定へ書く
+                // 修正J121: グローバル設定は無くした。変換の欄は選んでいるプリセットの設定へ書く
                 var otsl = FindLogical<CheckBox>(page, "ConvertOtslChk")!;
                 var html = FindLogical<CheckBox>(page, "ConvertHtmlChk")!;
                 var latex = FindLogical<CheckBox>(page, "ConvertLatexChk")!;

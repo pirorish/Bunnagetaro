@@ -328,15 +328,7 @@ public class TriggerWatcherTests
             System.IO.Directory.CreateDirectory(temp);
             try
             {
-                if (System.Windows.Application.Current is null)
-                {
-                    var app = new System.Windows.Application
-                    { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-                    app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
-                    { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                    app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
-                    { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-                }
+                TestUtil.EnsureAppResources();
                 var paths = new Paths(System.IO.Path.Combine(temp, "Bunnagetaro5"));
                 AppLog.Init(paths);
                 var cfg = new ConfigStore(paths);
@@ -394,15 +386,7 @@ public class TriggerWatcherTests
             {
                 try
                 {
-                    if (System.Windows.Application.Current is null)
-                    {
-                        var app = new System.Windows.Application
-                        { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-                        app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
-                        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                        app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
-                        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-                    }
+                    TestUtil.EnsureAppResources();
                     var paths = new Paths(System.IO.Path.Combine(temp, "Bunnagetaro5"));
                     AppLog.Init(paths);
                     var cfg = new ConfigStore(paths);

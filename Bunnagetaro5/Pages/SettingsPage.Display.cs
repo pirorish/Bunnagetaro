@@ -72,7 +72,7 @@ public partial class SettingsPage
         var alphaCtl = new StackPanel { Orientation = Orientation.Horizontal };
         alphaCtl.Children.Add(_alphaSlider);
         alphaCtl.Children.Add(_alphaLbl);
-        var alphaRow = new SettingRow(Lang.T("背景の不透明度", "Background opacity"), Lang.T("文字にもかかります", "Also applies to text"), alphaCtl);
+        var alphaRow = new SettingRow(Lang.T("背景の不透明度", "Background opacity"), Lang.T("背景だけが透けます（文字は透けません）", "Only the background is see-through (text stays solid)"), alphaCtl);
 
         // フォント
         _fontCb = new ComboBox { IsEditable = true, Width = 220, Name = "FontCombo" };
@@ -559,8 +559,8 @@ public partial class SettingsPage
         if (fam.Length > 0) ff = new FontFamily(fam);
         else ff = Application.Current?.TryFindResource("UiFont") as FontFamily ?? new FontFamily("Yu Gothic UI");
 
-        _previewBg.Background = bg;
-        _previewBg.Opacity = alpha;
+        // 本物の解答欄と同じく、透けるのは背景だけ（地の色に不透明度を入れる。文字は透けない。J210）
+        _previewBg.Background = WithAlpha(bg, alpha);
         _previewText.Foreground = fg;
         _previewText.FontFamily = ff;
         _previewText.FontSize = fsize;
@@ -568,12 +568,21 @@ public partial class SettingsPage
         _previewText.LineHeight = ls > 0 ? fsize * ls : double.NaN;
 
         // 外窓の見本（色・不透明度は外窓の設定、字は共通）
-        _previewStripBg.Background = ColorUtil.ToBrush(_cfg.Settings.StripBg) ?? Brushes.Black;
-        _previewStripBg.Opacity = Math.Clamp(_cfg.Settings.StripAlpha, 0.15, 1.0);
+        _previewStripBg.Background = WithAlpha(ColorUtil.ToBrush(_cfg.Settings.StripBg) ?? Brushes.Black,
+                                               Math.Clamp(_cfg.Settings.StripAlpha, 0.15, 1.0));
         _previewStripText.Foreground = ColorUtil.ToBrush(_cfg.Settings.StripFg) ?? Brushes.White;
         _previewStripText.FontFamily = ff;
         _previewStripText.FontSize = fsize;
         _previewStripText.LineHeight = _previewText.LineHeight;
+    }
+
+    /// <summary>地の色に不透明度を入れたブラシ（解答欄の ApplyStyle と同じ丸め方）</summary>
+    internal static SolidColorBrush WithAlpha(SolidColorBrush b, double alpha)
+    {
+        var c = b.Color;
+        var br = new SolidColorBrush(Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0.15, 1.0) * 255.0), c.R, c.G, c.B));
+        br.Freeze();
+        return br;
     }
 }
 

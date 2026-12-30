@@ -33,15 +33,7 @@ public sealed class AnswerTableTests : IDisposable
 
     private static void OnSta(Action body) => TestUtil.OnSta(body, 90);
 
-    private static void EnsureApp()
-    {
-        if (Application.Current is not null) return;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-    }
+    private static void EnsureApp() => TestUtil.EnsureAppResources();
 
     private sealed class Host : IAnswerHost
     {
@@ -96,7 +88,7 @@ public sealed class AnswerTableTests : IDisposable
 
     // ---------------- 組み替え
 
-    /// <summary>列の星は合計1で渡す。合計が100を超えると最後の列が細くつぶれ、長い文が縦書きのように折り返していた</summary>
+    /// <summary>修正J186: 列の星は合計1で渡す。合計が100を超えると最後の列が細くつぶれ、長い文が縦書きのように折り返していた（2026-12-05 の履歴の表）</summary>
     [Fact]
     public void J186_列の幅は合計1の星で渡し_最後の長い列もつぶれない()
     {

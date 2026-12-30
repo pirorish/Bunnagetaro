@@ -33,6 +33,11 @@ public static class LocalModels
         try { ggufs = Directory.GetFiles(dir, "*.gguf"); }
         catch { return null; }
         Array.Sort(ggufs, StringComparer.OrdinalIgnoreCase);
+        // 一覧（LocalCatalog）にあるモデルは、一覧のファイルが全部そろっている時だけ「入っている」（J207。
+        // 絵の部品を落とす途中で切れた物を、部品の無いまま使わない・「✓ 入っています」と出さない）
+        if (LocalCatalog.All.FirstOrDefault(e => string.Equals(DirNameOf(e.Name), name, StringComparison.OrdinalIgnoreCase)) is { } entry
+            && entry.Files.Any(f => !File.Exists(Path.Combine(dir, f))))
+            return null;
         string? main = ggufs.FirstOrDefault(f => !IsMmproj(f));
         if (main is null) return null;
         string? mm = ggufs.FirstOrDefault(IsMmproj);

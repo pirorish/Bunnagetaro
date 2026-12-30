@@ -153,6 +153,65 @@ public class SnipTests : IDisposable
     }
 
     [Fact]
+    public void J230_時間切れで状態欄に範囲ドラッグと待った秒数を出す()
+    {
+        OnSta(() =>
+        {
+            var w = NewWindow();
+            try
+            {
+                const double seconds = 0.2;
+                w.Quick.SnipTimeout = TimeSpan.FromSeconds(seconds);
+                Assert.True(w.Quick.SnipStart());
+                Assert.True(WaitUntil(() => !w.Quick.SnipActive, 3000));
+                Assert.Equal($"範囲ドラッグ: {seconds}秒たったので取り消しました", w.StatusText.Text);
+            }
+            finally { w.Close(); }
+        });
+    }
+
+    [Fact]
+    public void J230_Escで状態欄に範囲ドラッグを取り消したと出す()
+    {
+        OnSta(() =>
+        {
+            var w = NewWindow();
+            try
+            {
+                Assert.True(w.Quick.SnipStart());
+                w.Quick.Snip!.CancelFromKey();
+                Assert.Equal("範囲ドラッグを取り消しました", w.StatusText.Text);
+            }
+            finally { w.Close(); }
+        });
+    }
+
+    [Fact]
+    public void J230_小さい四角を離した時は範囲ドラッグとクイックぶん投げを区別する()
+    {
+        OnSta(() =>
+        {
+            var w = NewWindow();
+            try
+            {
+                var (minW, minH) = w.Quick.Geo;
+                string reason = $"四角が小さいので取り消しました（{minW}x{minH} px 以上。窓は元の位置・サイズへ戻しています）";
+                Assert.True(w.Quick.SnipStart());
+                w.Quick.SnipBegin(500, 300);
+                w.Quick.SnipRelease(505, 305);
+                Assert.Equal($"範囲ドラッグ: {reason}", w.StatusText.Text);
+                Assert.DoesNotContain("クイック", w.StatusText.Text);
+
+                w.Quick.BeginAt(500, 300);
+                typeof(QuickThrowController).GetMethod("Release", F)!
+                    .Invoke(w.Quick, new object[] { new QuickInputWatcher.RectResult(500, 300, 505, 305) });
+                Assert.Equal($"クイックぶん投げ: {reason}", w.StatusText.Text);
+            }
+            finally { w.Close(); }
+        });
+    }
+
+    [Fact]
     public void 押して離すと大きい四角へキャプチャ窓が置かれ_覆いは閉じる()
     {
         OnSta(() =>
@@ -175,6 +234,34 @@ public class SnipTests : IDisposable
                 var r = Rect(new WindowInteropHelper(cap).Handle);
                 Assert.Equal((500, 300, 920, 560), (r.Left, r.Top, r.Right, r.Bottom));
                 Assert.False(o.IsVisible);
+            }
+            finally { w.Close(); }
+        });
+    }
+
+    [Fact]
+    public void J223_離した時は窓が出るまで覆いを残し_出たら閉じる_残す間は撮影に写らない()
+    {
+        OnSta(() =>
+        {
+            var w = NewWindow();
+            try
+            {
+                Assert.True(w.Quick.SnipStart());
+                var o = w.Quick.Snip!;
+                w.Quick.SnipBegin(500, 300);
+                Pump(100);
+                w.Quick.SnipRelease(920, 560);
+                Assert.False(w.Quick.SnipActive);
+                // 窓を新しい大きさで描けるまで隠している間は、覆い（と覆いが描く四角）が残っている
+                Assert.True(w.Session.RevealPending);
+                Assert.True(o.IsVisible);
+                Assert.True(Native.GetWindowDisplayAffinity(o.Hwnd, out uint aff));
+                Assert.Equal(Native.WDA_EXCLUDEFROMCAPTURE, aff);
+                // 窓が出たら覆いは閉じる
+                Assert.True(WaitUntil(() => !w.Session.RevealPending && !o.IsVisible, 2000));
+                var cap = Get<CaptureWindow>(w.Session, "_capture");
+                Assert.True(cap.IsVisible);
             }
             finally { w.Close(); }
         });

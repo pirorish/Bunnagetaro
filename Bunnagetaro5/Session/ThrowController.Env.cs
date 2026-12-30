@@ -81,11 +81,7 @@ internal sealed partial class ThrowController
 
     /// <summary>localhost 以外のAIホストへ勝手に何GBも積まないための門番（_ai_is_local）</summary>
     private static bool AiIsLocal(JsonObject cfg)
-    {
-        if (LocalEngine.Active is not null) return true;   // 持ち運び版の内蔵エンジンはこの PC の中
-        var host = ConfigStore.SafeHost(OllamaClient.BaseOf(cfg));
-        return host is "localhost" or "127.0.0.1" or "::1" or "[::1]";
-    }
+        => LlmEngines.Current.OnThisPc(cfg);   // 内蔵エンジンはこの PC の中・Ollama は URL が localhost か（J213）
 
     // ---------------- 起動時: 導入済みモデルの一覧（_startup_models） ----------------
 
@@ -128,6 +124,7 @@ internal sealed partial class ThrowController
         var cfg = _cfg.EffectiveConfig();
         // 内蔵の OCR を使う設定なら、それも裏で読み込んでおく（Ollama には積まない）
         if (BuiltinModelOf(cfg) is { } bm) _ = BuiltinOcr.WarmAsync(bm);
+        if (TranslatePipeline.LayoutOf(cfg)) _ = BuiltinOcr.WarmLayoutAsync();   // 位置の反映が ON なら区画のモデルも裏で読み込む（J211）
         if (!AiIsLocal(cfg)) return;
         if (TranslatePipeline.ThrowModeOf(cfg) == ConfigStore.ThrowModeBuiltinOcr) return;
         string model = ConfigStore.NodeToStr(cfg["model"]).Trim();
@@ -217,6 +214,7 @@ internal sealed partial class ThrowController
         string model = builtin ? TranslatePipeline.BuiltinOcrModelOf(cfg) : ConfigStore.NodeToStr(cfg["model"]).Trim();
         if (model.Length == 0) return;
         if (BuiltinModelOf(cfg) is { } bm) _ = BuiltinOcr.WarmAsync(bm);
+        if (TranslatePipeline.LayoutOf(cfg)) _ = BuiltinOcr.WarmLayoutAsync();   // 位置の反映が ON なら区画のモデルも裏で読み込む（J211）
         int generation = ++_warmupGeneration;
         bool local = AiIsLocal(cfg) && !builtin;
         bool moved = ConfigStore.NodeToStr(prevCfg["base_url"]) != ConfigStore.NodeToStr(cfg["base_url"]);
@@ -268,6 +266,12 @@ internal sealed partial class ThrowController
         var cfg = _cfg.EffectiveConfig();
         int gen = ++_probeGen;
         string problem = "";
+        // スクショモードは AI を使わないので、確かめる物が無い（修正J224）
+        if (TranslatePipeline.ThrowModeOf(cfg) == ConfigStore.ThrowModeMark)
+        {
+            if (gen == _probeGen) Status.EnvProblem = "";
+            return;
+        }
         // 内蔵の OCR だけで読む設定は Ollama が無くても動く。モデルのファイルがあるかだけ見る
         if (TranslatePipeline.ThrowModeOf(cfg) == ConfigStore.ThrowModeBuiltinOcr)
         {
@@ -285,12 +289,12 @@ internal sealed partial class ThrowController
             var info = await OllamaClient.GetTagInfoAsync(OllamaClient.BaseOf(cfg));
             string model = ConfigStore.NodeToStr(cfg["model"]).Trim();
             if (model.Length == 0) problem = Lang.T("モデル未選択", "No model selected");
-            else if (!OllamaClient.ModelInstalled(LocalEngine.Active is not null ? LocalCatalog.Canonical(model) : model, info.Keys))
+            else if (!OllamaClient.ModelInstalled(LlmEngines.Current.InstalledNameOf(model), info.Keys))
             {
                 problem = Lang.T("モデル未導入", "Model not installed");
                 AppLog.Warning(Lang.T("前提チェック: " + model + " は導入済み一覧にない（導入済み: ", "Prerequisite check: " + model + " is not in the installed list (installed: ") +
-                               (info.Count == 0 ? Lang.T("0件", "0") : string.Join(", ", info.Keys.OrderBy(k => k, StringComparer.Ordinal))) + (LocalEngine.Active is not null ? Lang.T("）。設定の「モデル」で入れてください: ", "). Install it in Settings > Models: ") : Lang.T("）。入れ方: ollama pull ", "). Install with: ollama pull ")) + model
-                               + (LocalCatalog.MismatchHint(model, LocalEngine.Active is not null) is { } hint ? " / " + hint : ""));   // 名前がエンジンに合わない時は、代わりの名前を言う（プリセットは書き換えない）
+                               (info.Count == 0 ? Lang.T("0件", "0") : string.Join(", ", info.Keys.OrderBy(k => k, StringComparer.Ordinal))) + (LlmEngines.Current.IsBuiltin ? Lang.T("）。設定の「モデル」で入れてください: ", "). Install it in Settings > Models: ") : Lang.T("）。入れ方: ollama pull ", "). Install with: ollama pull ")) + model
+                               + (LocalCatalog.MismatchHint(model, LlmEngines.Current.IsBuiltin) is { } hint ? " / " + hint : ""));   // 名前がエンジンに合わない時は、代わりの名前を言う（J201。プリセットは書き換えない）
             }
             else
             {

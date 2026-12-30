@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Bunnagetaro5.Tests;
 
-/// <summary>クイックの四角（ダミー枠）は、キャプチャ窓の用意（閉じていれば窓を作る）より先に描き始める。
+/// <summary>J183: クイックの四角（ダミー枠）は、キャプチャ窓の用意（閉じていれば窓を作る）より先に描き始める。
 /// 窓を作るのが遅い時（しばらく放っておいた後の1発目）も、ドラッグの間ずっと四角が見えないことが無いように</summary>
 public class QuickMarkerFirstTests : IDisposable
 {

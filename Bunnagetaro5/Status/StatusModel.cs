@@ -8,6 +8,7 @@ namespace Bunnagetaro5.Status;
 public sealed class StatusModel
 {
     private string _msg = Lang.T("待機中", "Idle");
+    private string? _fullText;
     private DateTime _shownUtc = DateTime.UtcNow;
     private int _busyDotPhase;           // ぶん投げ中の点 0→1→2→3 と1周期
 
@@ -30,10 +31,11 @@ public sealed class StatusModel
     public Func<bool> TriggerEnabled { get; set; } = () => false;
 
     /// <summary>一言出す。12秒たつと監視中/待機中へ戻る</summary>
-    public void Set(string msg)
+    public void Set(string msg, string? fullText = null)
     {
         _shownUtc = DateTime.UtcNow;
         _msg = msg;
+        _fullText = fullText;
     }
 
     // 他の文言に上書きされても、しばらく後ろに付けて残す一言（チャタリングの知らせ）
@@ -51,10 +53,14 @@ public sealed class StatusModel
         _note.Length > 0 && DateTime.UtcNow < _noteUntilUtc ? s + Lang.T("　", "  ") + _note : s;
 
     /// <summary>350msごとの文言</summary>
-    public string Tick() => WithNote(TickCore());
+    public string Tick() => Tick(out _);
 
-    private string TickCore()
+    internal string Tick(out string? fullText) => WithNote(TickCore(out fullText));
+
+    private string TickCore(out string? fullText)
     {
+        // ぶん投げ中や待機中など、別の状態を出す間は一言の全文を付けない。
+        fullText = null;
         if (Busy)
         {
             _busyDotPhase = (_busyDotPhase + 1) % 4;
@@ -78,6 +84,7 @@ public sealed class StatusModel
                 return Lang.T("監視中", "Watching") + d;
             return Lang.T("待機中", "Idle");
         }
+        fullText = _fullText;
         return _msg;
     }
 }

@@ -15,7 +15,7 @@ using Xunit;
 namespace Bunnagetaro5.Tests;
 
 /// <summary>
-/// 持ち運び版のモデルを落とす・消す・プリセットを向ける。
+/// 持ち運び版のモデルを落とす・消す・プリセットを向ける（J193）。
 /// Hugging Face には繋がず、作り物の HTTP（HttpMessageHandler）で確かめる。
 /// </summary>
 public class LocalCatalogTests : IDisposable
@@ -138,7 +138,7 @@ public class LocalCatalogTests : IDisposable
     [Fact]
     public void プリセットのモデル名は読み替えない_対の表で代わりの名前を言うだけ()
     {
-        // 黙って読み替えない（Canonical は書き方をそろえるだけ）。代わりの名前は対の表（BuiltinNameFor）で、知らせの文にだけ使う
+        // 黙って読み替えない（Canonical は書き方をそろえるだけ）。代わりの名前は対の表（BuiltinNameFor）で、知らせの文にだけ使う（J201）
         Assert.Equal(ConfigStore.TablePresetModel, LocalCatalog.Canonical(ConfigStore.TablePresetModel));
         Assert.Null(LocalCatalog.Find(ConfigStore.TablePresetModel));
         Assert.Equal("PaddleOCR-VL-1.8", LocalCatalog.Canonical("paddleocr-vl-1.8"));
@@ -246,7 +246,7 @@ public class LocalCatalogTests : IDisposable
         Assert.Contains("内蔵エンジンでは", ex.Message);
         Assert.Contains("プリセットのモデル欄を直してください", ex.Message);
 
-        // 黙って読み替えないので、消すのも一覧の名前で（1.6 の名前で 1.8 を消したりしない）
+        // J197: 黙って読み替えないので、消すのも一覧の名前で（1.6 の名前で 1.8 を消したりしない）
         await Assert.ThrowsAsync<OllamaException>(() => OllamaClient.DeleteModelAsync("x", ConfigStore.TablePresetModel));
         Assert.True(Directory.Exists(Path.Combine(_models, "PaddleOCR-VL-1.8")));
         await OllamaClient.DeleteModelAsync("x", "PaddleOCR-VL-1.8");
@@ -264,12 +264,12 @@ public class LocalCatalogTests : IDisposable
         Assert.Contains("プリセットのモデル欄を直してください", ex.Message);
         var ex2 = await Assert.ThrowsAsync<OllamaException>(() => engine.EnsureAsync("PaddleOCR-VL-1.8", 4096));
         Assert.Contains("設定の「モデル」", ex2.Message);   // 落とせるモデルなので「入れてください」
-        // ふつうの版の 1.6 の名前は黙って 1.8 へ替えず、代わりの名前を言って断る
+        // J197: ふつうの版の 1.6 の名前は黙って 1.8 へ替えず、代わりの名前を言って断る
         var ex3 = await Assert.ThrowsAsync<OllamaException>(() => engine.EnsureAsync(ConfigStore.TablePresetModel, 4096));
         Assert.Contains("PaddleOCR-VL-1.8", ex3.Message);
     }
 
-    // ---- 落とし専用の接続 ----
+    // ---- J194: 落とし専用の接続 ----
 
     [Fact]
     public void 落としの接続はOllama用の5秒とは別で_全体の時間切れは無い()
@@ -390,7 +390,7 @@ public class LocalCatalogTests : IDisposable
         string exeP = Path.Combine(_temp, "p"); Directory.CreateDirectory(exeP);
         File.WriteAllText(Path.Combine(exeP, Paths.PortableMarker), "p");
 
-        var normal = RecRowsOf(new Paths(Path.Combine(_temp, "dn"), exeN), "ollama");   // 前の版から上げた人
+        var normal = RecRowsOf(new Paths(Path.Combine(_temp, "dn"), exeN), "ollama");   // 前の版から上げた人（J199）
         Assert.Equal(new[]
         {
             "hf.co/pfnet/plamo-3-translate-0.8b-GGUF:Q4_K_M", "hf.co/pfnet/plamo-3-translate-2b-GGUF:Q4_K_M",
@@ -402,9 +402,53 @@ public class LocalCatalogTests : IDisposable
         Assert.Equal(new[] { "plamo-3-translate-0.8b", "plamo-3-translate-2b", "glm-ocr", "PaddleOCR-VL-1.8" }, portable.Models);
         Assert.False(portable.OtherModelsShown);
 
-        // ふつうの版でも、新しく入れた人（engine=local）は内蔵エンジンの2つ
+        // ふつうの版でも、新しく入れた人（engine=local）は内蔵エンジンの2つ（J200）
         var fresh = RecRowsOf(new Paths(Path.Combine(_temp, "dfresh"), exeN));
         Assert.Equal(new[] { "plamo-3-translate-0.8b", "plamo-3-translate-2b", "glm-ocr", "PaddleOCR-VL-1.8" }, fresh.Models);
         Assert.False(fresh.OtherModelsShown);
+    }
+
+    // ---- J207: 全部のファイルがそろってから「入った」にする ----
+
+    [Fact]
+    public async Task J207_絵の部品を落とす途中で失敗すると入っていないままで_もう一度で続きからそろう()
+    {
+        var hf = FakeFor(LocalCatalog.Ocr);
+        hf.FailPath = f => f.StartsWith("mmproj");
+        await Assert.ThrowsAsync<OllamaException>(() =>
+            LocalCatalog.DownloadAsync(new HttpClient(hf), _models, LocalCatalog.Ocr, null, CancellationToken.None));
+        string dir = Path.Combine(_models, "glm-ocr");
+        // 本体は落とし終えているが、まだ本名にしない（部品が無いので「入っていない」）
+        Assert.False(File.Exists(Path.Combine(dir, LocalCatalog.Ocr.Files[0])));
+        Assert.True(File.Exists(Path.Combine(dir, LocalCatalog.Ocr.Files[0] + ".part")));
+        Assert.False(LocalCatalog.IsInstalled(_models, LocalCatalog.Ocr));
+        Assert.Null(LocalModels.Resolve(_models, "glm-ocr"));
+        Assert.DoesNotContain("glm-ocr", LocalModels.Installed(_models).Keys);
+
+        // もう一度: 本体は落とし直さず（.part が最後まである）、部品だけ落として、まとめて本名にする
+        hf.FailPath = null;
+        hf.Requests.Clear();
+        await LocalCatalog.DownloadAsync(new HttpClient(hf), _models, LocalCatalog.Ocr, null, CancellationToken.None);
+        Assert.DoesNotContain(hf.Requests, r => r.Method == HttpMethod.Get && Path.GetFileName(new Uri(r.Url).AbsolutePath) == LocalCatalog.Ocr.Files[0]);
+        Assert.True(LocalCatalog.IsInstalled(_models, LocalCatalog.Ocr));
+        var f = LocalModels.Resolve(_models, "glm-ocr")!;
+        Assert.NotNull(f.Mmproj);
+        Assert.Empty(Directory.GetFiles(dir, "*.part"));
+    }
+
+    [Fact]
+    public void J207_一覧のモデルは本体だけでは入っていない_一覧に無いモデルは本体だけで使える()
+    {
+        string dir = Path.Combine(_models, "glm-ocr");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, LocalCatalog.Ocr.Files[0]), "x");   // 本体だけ（前の版で途中まで入った物）
+        Assert.Null(LocalModels.Resolve(_models, "glm-ocr"));
+        File.WriteAllText(Path.Combine(dir, LocalCatalog.Ocr.Files[1]), "x");
+        Assert.NotNull(LocalModels.Resolve(_models, "glm-ocr"));
+        // 一覧に無い（自分で置いた）モデルは今まで通り本体だけで使える
+        string own = Path.Combine(_models, "my-model");
+        Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(own, "my-model.gguf"), "x");
+        Assert.NotNull(LocalModels.Resolve(_models, "my-model"));
     }
 }

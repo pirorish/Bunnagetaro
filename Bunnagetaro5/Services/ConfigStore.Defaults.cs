@@ -62,11 +62,13 @@ public sealed partial class ConfigStore
     /// （今あるプリセットは書き換えない。引っ越しの比較には日本語の DefaultPrompt を使う）</summary>
     public static string DefaultPromptNow => Lang.IsEn ? DefaultPromptEn : DefaultPrompt;
 
-    /// <summary>既定のプリセット4つの「印」（日本語の名前）。presets_offered に残す値で、言語によらず同じ</summary>
-    private static readonly string[] CanonPresetNames = { "翻訳", "OCR", "数式", "表" };
-    private static readonly string[] EnPresetNames = { "Translate", "OCR", "Formula", "Table" };
+    /// <summary>既定のプリセット5つの「印」（日本語の名前）。presets_offered に残す値で、言語によらず同じ</summary>
+    private static readonly string[] CanonPresetNames = { "翻訳", "OCR", "数式", "表", "スクショモード" };
+    private static readonly string[] EnPresetNames = { "Translate", "OCR", "Formula", "Table", "Screenshot" };
+    /// <summary>修正J226: スクショモードの前の名前（修正J224 では「マーキング」）。持っていれば同じ物として足さず、名前を今のへ直す</summary>
+    internal static readonly string[] OldMarkPresetNames = { "マーキング", "Mark" };
 
-    /// <summary>既定のプリセット（0=翻訳 1=OCR 2=数式 3=表）の、その言語での名前</summary>
+    /// <summary>既定のプリセット（0=翻訳 1=OCR 2=数式 3=表 4=スクショモード）の、その言語での名前</summary>
     public static string PresetNameFor(int index, bool en) => en ? EnPresetNames[index] : CanonPresetNames[index];
 
     /// <summary>名前（日本語でも English でも）が既定のプリセットのどれか。無ければ -1</summary>
@@ -182,6 +184,7 @@ public sealed partial class ConfigStore
             // 位置の反映の細かい値（全体で1つ。設定ページの「位置の反映（内蔵OCR）」）
             ["layout_text_bg"] = true,   // 区画の所だけに背景（マスク）
             ["layout_drop_inside"] = true,   // 大きい区画の中にほぼ入っている小さい区画を捨てる
+            ["mark_auto_copy"] = false,   // スクショモードで、撮った時と書き込むたびに画像をクリップボードへ（修正J225）
             ["layout_score_thresh"] = LayoutParams.Default.ScoreThresh,   // 区画判定のしきい値
             ["layout_batch_chars"] = LayoutParams.Default.BatchChars,
             ["layout_label_words"] = LayoutParams.Default.LabelWords,
@@ -204,13 +207,13 @@ public sealed partial class ConfigStore
             ["snip_hotkey"] = "",
             ["esc_close_capture"] = true,
             ["presets_v5"] = true,
-            ["presets_offered"] = new JsonArray("翻訳", "OCR", "数式", "表"),
+            ["presets_offered"] = new JsonArray("翻訳", "OCR", "数式", "表", "スクショモード"),
             // Ollama 関連の既定値
             ["ollama_num_ctx"] = 8192,
             ["ollama_num_predict"] = 4096,
             ["ollama_temperature"] = 0.0,
             ["ollama_keep_alive_min"] = 30,
-            // 前処理（VLM で読む）の生成の値。AI処理（ollama_*）とは別
+            // 修正J122: 前処理（VLM で読む）の生成の値。AI処理（ollama_*）とは別（人の判断 2026-11-27）
             ["ocr_vlm_num_ctx"] = 8192,
             ["ocr_vlm_num_predict"] = 4096,
             ["ocr_vlm_temperature"] = 0.0,
@@ -219,6 +222,7 @@ public sealed partial class ConfigStore
             ["allow_capture_overlay"] = false,
             ["close_to_tray"] = false,
             ["start_with_windows"] = false,
+            ["check_updates_on_startup"] = true,
             ["tray_hint_shown"] = false,
             ["ui_language"] = Lang.Auto,   // 画面・ログの言語（auto = Windows の言語）。再起動で効く
         };
@@ -228,7 +232,7 @@ public sealed partial class ConfigStore
     /// <summary>既定の「翻訳」プリセット（PLaMo・文字起こし付き）の新しい写し。一覧が空の時の穴埋め用</summary>
     public static JsonObject DefaultTranslatePreset() => (JsonObject)DefaultPresets()[0]!.DeepClone();
 
-    /// <summary>DEFAULT_PRESETS（翻訳・OCR・数式・表）。毎回新しい写しを返す。</summary>
+    /// <summary>DEFAULT_PRESETS（翻訳・OCR・数式・表・スクショモード）。毎回新しい写しを返す。</summary>
     public static JsonArray DefaultPresets() => new()
     {
         new JsonObject
@@ -272,6 +276,19 @@ public sealed partial class ConfigStore
         {
             ["name"] = PresetNameFor(3, Lang.IsEn), ["use_global"] = false, ["model"] = TablePresetModel, ["settings"] = ImagePresetSettings(),
             ["text"] = TablePresetText,
+        },
+        new JsonObject
+        {
+            // 修正J224: AI に投げず、撮った画像に書き込んでクリップボードへ（エージェントに貼る用）
+            ["name"] = PresetNameFor(4, Lang.IsEn), ["use_global"] = false, ["model"] = "",
+            ["settings"] = new JsonObject
+            {
+                ["throw_mode"] = ThrowModeMark,
+                ["ocr_split_mode"] = false,
+                ["builtin_ocr_layout"] = false,
+                ["clip_answer"] = false,
+            },
+            ["text"] = MarkPresetText,   // 指示は使わないが、空のプリセットは読み込みで捨てられるので印を入れる
         },
     };
 }

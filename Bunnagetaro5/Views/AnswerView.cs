@@ -158,10 +158,24 @@ public partial class AnswerView : UserControl
         "</Style.Triggers>" +
         "</Style>";
 
+    [ThreadStatic] private static Style? _slimSb;
+
+    /// <summary>細バーのスタイル。読むのはスレッドごとに1回だけ（区画ごとの解答欄を作るたびに XAML を読み直していた。J217）。
+    /// 色は DynamicResource（PanelSbBg・PanelSbThumb）でその解答欄の Resources から引くので、使い回しても欄ごとの色になる</summary>
+    internal static Style SlimSbStyle()
+    {
+        if (_slimSb is null)
+        {
+            _slimSb = (Style)XamlReader.Parse(SlimSbXaml);
+            _slimSb.Seal();
+        }
+        return _slimSb;
+    }
+
     private void BuildLayout()
     {
         // 細バーのテンプレ（解答欄の中の ScrollBar 全部に効く暗黙スタイル）
-        Resources[typeof(ScrollBar)] = XamlReader.Parse(SlimSbXaml);
+        Resources[typeof(ScrollBar)] = SlimSbStyle();
 
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

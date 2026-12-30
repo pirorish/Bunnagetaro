@@ -19,6 +19,8 @@ internal static class TestInit
         Bunnagetaro5.Session.ThrowController.EnvChecksDefault = false;
         // 終わる時の薄れを待たない（窓を閉じるテストが多いので。薄れを見るテストは窓ごとに QuitFadeMs を入れる）
         Bunnagetaro5.MainWindow.QuitFadeDefaultMs = 0;
+        // テストで本物の GitHub へ更新確認を飛ばさない（必要なテストだけが窓ごとに有効にしてモックへ差し替える）
+        Bunnagetaro5.MainWindow.StartupUpdateCheckDefault = false;
 
         // AppLog は Init されていないと本物の %APPDATA%\Bunnagetaro5\app.log へ書く。
         // テスト全体の最初に一時フォルダへ向けておき、個別に Init しないテストが

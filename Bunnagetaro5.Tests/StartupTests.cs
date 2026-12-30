@@ -115,6 +115,38 @@ public class StartupTests : IDisposable
         return null;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void J232_起動時の登録や解除に失敗したらスイッチを戻し説明欄に知らせる(bool before)
+    {
+        TestUtil.OnSta(() =>
+        {
+            TestUtil.EnsureAppResources();
+            var cfg = NewCfg();
+            cfg.Settings.StartWithWindows = before;
+            var page = new Pages.SettingsPage(cfg, () => { }, _ => { });
+            try
+            {
+                var check = page.StartWithWindowsCheck;
+                var row = Assert.IsType<Pages.SettingRow>(Assert.IsType<Grid>(check.Parent).Parent);
+                string desc = row.DescBox.Text;
+                // 使い捨てキーの下に上限の255文字を超えるキー名を指定して失敗させる。
+                StartupRegistration.KeyPath = _scratch + @"\" + new string('x', 256);
+                check.IsChecked = !before;
+                Assert.Equal(before, check.IsChecked);
+                Assert.Equal(before, cfg.Settings.StartWithWindows);
+                Assert.Equal("Windows の起動時の登録を変えられませんでした（設定は変わっていません。app.log参照）", row.DescBox.Text);
+
+                StartupRegistration.KeyPath = _scratch + @"\Run";
+                check.IsChecked = !before;
+                Assert.Equal(!before, cfg.Settings.StartWithWindows);
+                Assert.Equal(desc, row.DescBox.Text);
+            }
+            finally { page.Detach(); }
+        });
+    }
+
     [Fact]
     public void 起動と終了のカードに閉じた時と起動時の2つが並び_ONでRunへ入りOFFで消える()
     {

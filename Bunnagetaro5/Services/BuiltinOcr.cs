@@ -143,6 +143,10 @@ public static class BuiltinOcr
                 _engine?.Dispose();
                 _engine = null;
                 _engineModel = "";
+                // レイアウトのモデルも外す（次に使う時にまた読み込む。J211）
+                _layoutModel?.Dispose();
+                _layoutModel = null;
+                _layoutTried = false;
             }
             return true;
         }
@@ -172,11 +176,44 @@ public static class BuiltinOcr
         float scoreThreshold = LayoutModel.ScoreThreshold, bool dropInside = true) =>
         RunCoreAsync(imageB64, ct, diag, model, (eng, bgr, w, h) =>
         {
-            var regions = DetectRegions(bgr, w, h, diag, scoreThreshold, dropInside);
-            if (regions is { Count: > 0 })
-                onRegions?.Invoke(regions.Select(q => OcrBlock.FromPixels("", q.R, w, h)).ToList());
-            ct.ThrowIfCancellationRequested();
-            var r = ReadWith(eng, bgr, w, h, ct, diag, model);
+            List<LayoutRegion>? FindRegions(Dictionary<string, object?>? d)
+            {
+                var found = DetectRegions(bgr, w, h, d, scoreThreshold, dropInside);
+                if (found is { Count: > 0 })
+                    onRegions?.Invoke(found.Select(q => OcrBlock.FromPixels("", q.R, w, h)).ToList());
+                return found;
+            }
+            List<LayoutRegion>? regions;
+            PpOcrEngine.Result r;
+            var layout = EnsureLayout();
+            if (layout is not null && layout.Backend == PpOcrEngine.BackendGpu)
+            {
+                // 区画（GPU）と文字の場所探し（CPU）は別の所で動くので、同時に走らせる（J211）。
+                // diag は同時に書くと壊れるので、区画の側は別の入れ物に書いてから足す
+                var layoutDiag = diag is null ? null : new Dictionary<string, object?>();
+                var layoutTask = Task.Run(() => FindRegions(layoutDiag));
+                try
+                {
+                    r = ReadWith(eng, bgr, w, h, ct, diag, model);
+                }
+                finally
+                {
+                    // 読み終わる前に失敗・やめるでも、区画の側が終わるのを待ってから RunLock を返す（モデルを外す時に使っている最中にしない）
+                    try { layoutTask.Wait(); } catch { }
+                }
+                regions = layoutTask.GetAwaiter().GetResult();
+                if (diag is not null && layoutDiag is not null)
+                {
+                    foreach (var kv in layoutDiag) diag[kv.Key] = kv.Value;
+                    diag["layout_parallel"] = true;
+                }
+            }
+            else
+            {
+                regions = FindRegions(diag);
+                ct.ThrowIfCancellationRequested();
+                r = ReadWith(eng, bgr, w, h, ct, diag, model);
+            }
             List<(Rectangle R, string S)> paras = regions is { Count: > 0 } && r.WordBoxes is not null && r.WordTexts is not null
                 ? PpOcrPost.AssignToRegions(r.WordBoxes, r.WordTexts, regions)
                 : PpOcrPost.JoinParagraphItems(r.Items);
@@ -234,6 +271,55 @@ public static class BuiltinOcr
     internal static List<LayoutRegion>? DetectRegions(byte[] bgr, int w, int h, Dictionary<string, object?>? diag,
         float scoreThreshold = LayoutModel.ScoreThreshold, bool dropInside = true)
     {
+        var layoutModel = EnsureLayout();
+        if (layoutModel is null) return null;
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            var regions = layoutModel.Detect(bgr, w, h, scoreThreshold, dropInside);
+            if (diag is not null)
+            {
+                diag["layout_model_ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                diag["layout_model_backend"] = layoutModel.Backend;
+                diag["layout_regions"] = regions.Count;
+                diag["layout_labels"] = string.Join(",", regions.Select(q => q.Label));
+            }
+            return regions;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warning(Lang.T("レイアウトのモデルで区画を探せません: ", "Could not find regions with the layout model: ") + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>裏でレイアウトのモデルを読み込み、1度空回ししておく（位置の反映が ON のプリセットの時。J211）。
+    /// 初めての区画探しで読み込み（数秒）と1回目の重さを待たないため。失敗は app.log だけ</summary>
+    public static Task WarmLayoutAsync() => Task.Run(async () =>
+    {
+        try
+        {
+            await RunLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                bool first;
+                lock (Gate) first = !_layoutTried;
+                var lm = EnsureLayout();
+                if (lm is null || !first) return;   // 読み込み済みなら空回しもしない
+                var sw = Stopwatch.StartNew();
+                const int s = 64;
+                lm.Detect(new byte[s * s * 3], s, s);
+                AppLog.Info(Lang.T("レイアウトのモデルを空回ししました（" + sw.ElapsedMilliseconds + "ms）",
+                                   "Warmed the layout model (" + sw.ElapsedMilliseconds + " ms)"));
+            }
+            finally { RunLock.Release(); }
+        }
+        catch (Exception ex) { AppLog.Warning(Lang.T("レイアウトのモデルの空回しに失敗: ", "Failed to warm the layout model: ") + ex.Message); }
+    });
+
+    /// <summary>レイアウトのモデル（初めて呼んだ時に1回だけ読み込む。無い・読めない時は null）</summary>
+    private static LayoutModel? EnsureLayout()
+    {
         lock (Gate)
         {
             if (!_layoutTried)
@@ -252,27 +338,11 @@ public static class BuiltinOcr
                 }
                 catch (Exception ex) { AppLog.Warning(Lang.T("レイアウトのモデルを読み込めません: ", "Could not load the layout model: ") + ex.Message); }
             }
-        }
-        if (_layoutModel is null) return null;
-        try
-        {
-            var sw = Stopwatch.StartNew();
-            var regions = _layoutModel.Detect(bgr, w, h, scoreThreshold, dropInside);
-            if (diag is not null)
-            {
-                diag["layout_model_ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
-                diag["layout_model_backend"] = _layoutModel.Backend;
-                diag["layout_regions"] = regions.Count;
-                diag["layout_labels"] = string.Join(",", regions.Select(q => q.Label));
-            }
-            return regions;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warning(Lang.T("レイアウトのモデルで区画を探せません: ", "Could not find regions with the layout model: ") + ex.Message);
-            return null;
+            return _layoutModel;
         }
     }
+
+    internal static bool LayoutLoaded { get { lock (Gate) return _layoutModel is not null; } }
 
     /// <summary>VLM で位置の反映をする時に使う。区画を見つけ、区画ごとに切り抜いた画像（PNG の base64）を返す。
     /// 区画が無い・モデルが使えない時は空。内蔵 OCR は使わない（読み込まない）</summary>

@@ -61,6 +61,7 @@ public partial class SettingsPage
     private StackPanel _pullProgressPanel = null!;
     private CancellationTokenSource? _pullCts;
     private bool _closeHooked;
+    private bool _loadedHooked;   // カードを作り直しても Loaded に何度も足さない（J213）
     /// <summary>いま入れている行（おすすめの行）。「ほかのモデル」で入れている時や、動いていない時は null。</summary>
     private RecRowUi? _pullingRec;
 
@@ -188,12 +189,16 @@ public partial class SettingsPage
         var card = MakeGroupCard(items.ToArray());
 
         // 設定のあるウィンドウが閉じられたら、入れている途中の物はやめる
-        Loaded += (_, _) =>
+        if (!_loadedHooked)
         {
-            if (_closeHooked || Window.GetWindow(this) is not Window w) return;
-            _closeHooked = true;
-            w.Closed += (_, _) => CancelModelOps();
-        };
+            _loadedHooked = true;
+            Loaded += (_, _) =>
+            {
+                if (_closeHooked || Window.GetWindow(this) is not Window w) return;
+                _closeHooked = true;
+                w.Closed += (_, _) => CancelModelOps();
+            };
+        }
         UpdateRecRows();
         return card;
     }

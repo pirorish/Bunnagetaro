@@ -54,21 +54,7 @@ public class MenuDrawerTests : IDisposable
     private static void Pump(Dispatcher d, int ms) => TestUtil.Pump(ms);
 
     /// <summary>MainWindowを作ってSTAスレッドの上で動かし、結果を返す。</summary>
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? err = null;
-        var th = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception e) { err = e; }
-        });
-        th.SetApartmentState(ApartmentState.STA);
-        th.Start();
-        th.Join(TimeSpan.FromSeconds(30));
-        if (err is not null) throw err;
-        return result;
-    }
+    private static T OnSta<T>(Func<T> body) => TestUtil.OnSta(body, 30, throwOnTimeout: false);
 
     /// <summary>
     /// テストにはApp.xamlが無いため、テーマ（Colors→Controlsの順）を

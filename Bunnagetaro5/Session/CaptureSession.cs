@@ -88,6 +88,10 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
 
     /// <summary>自動トリガのON/OFF（バーのトグルと同期）。巡回そのものは MainWindow の TriggerWatcher</summary>
     internal bool AutoMode { get; set; }
+    // 巡回スレッドからプリセットの編集中の一覧を読まないよう、画面側で判定して渡す（修正J231）
+    private volatile bool _markMode;
+    internal bool MarkMode => _markMode;
+    internal static string AutoUnavailableInMark => Lang.T("スクショモードでは自動トリガは使えません", "Auto trigger is not available in screenshot mode");
 
     /// <summary>自分の表示を変えた回数。「自分の表示で発火しない」の下準備
     /// （解答欄の表示・非表示・本文・思考・スタイル適用のたびに増える）</summary>
@@ -106,6 +110,7 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
         _setStatus = setStatus;
         _statusText = statusText;
         _lastPlace = cfg.EffectiveResultPlace();
+        _markMode = cfg.EffectiveMarkMode();
         _cfg.Settings.PropertyChanged += OnSettingsPropertyChanged;
         _placer = new WindowPlacer(cfg);
         _vis = new WindowVisibility(cfg, _placer, TouchPanelGen, () => Throw?.CapturePending == true);
@@ -134,6 +139,7 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
     internal TaskbarFront TaskbarFrontForTests => _placer.TaskbarFront;
 
     private string _lastPlace;
+    private string? _lastActivePreset;   // プリセットの切り替えを見つける（スクショモードの書き込みをログに残して下ろす。修正J226）
     private int _selfWriteDepth;
     private bool _syncingBar;
 
@@ -184,9 +190,14 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
             case nameof(AppSettings.PromptActive):
             case nameof(AppSettings.Prompt):
             case nameof(AppSettings.Prompts):
+            case nameof(AppSettings.ThrowMode):
             case nameof(AppSettings.OcrSplitMode):
             case nameof(AppSettings.AllowCaptureOverlay):
+                bool wasMark = _markMode;
                 SyncBarFromCfg();
+                // 設定から切り替えた時も「監視開始」など前のモードの表示を残さない
+                if (wasMark != _markMode && Status.CaptureOpen)
+                    _setStatus(Lang.T("プリセット: ", "Preset: ") + _cfg.Settings.PromptActive);
                 break;
         }
     }
@@ -198,7 +209,7 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
     public bool FollowupSend(string q, bool withImg) => Throw.FollowupSend(q, withImg);
 
     /// <summary>状態欄と同じ言葉をバーの2行目へ</summary>
-    internal void SetBarStatus(string msg) => _bar?.SetStatusText(msg);
+    internal void SetBarStatus(string msg, string? fullText) => _bar?.SetStatusText(msg, fullText);
 
     /// <summary>バーの透過が今ONか（外から読まれる）</summary>
     internal bool? BarPassthru => _bar?.PassthruActive;
@@ -292,7 +303,11 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
     public void HideHint(int tok) => _hint.HideHint(tok);
 
     /// <summary>キャプチャ窓とバーと解答欄をまとめて閉じる（バーの「閉じる」）</summary>
-    public void CloseCaptureAll() => _vis.BeginClose();
+    public void CloseCaptureAll()
+    {
+        if (Throw is { } thr) thr.FlushMarkOnClose();   // 出していたスクショ（スクショモード）をログに残して下ろす（修正J226）
+        _vis.BeginClose();
+    }
 
     /// <summary>キャプチャ窓・バー・解答欄・帯の Esc。設定が ON で、選び欄・続けて聞くの欄などが先に使っていなければ
     /// （Handled でなければ）、窓を動かす・大きさを変える途中でもなければ、× と同じくまとめて閉じる</summary>
@@ -340,6 +355,11 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
     /// <summary>バーの自動トリガ。mode を即保存し、設定タブのチェック欄にも反映</summary>
     public void BarAutoTrig(bool on)
     {
+        if (_markMode)
+        {
+            _setStatus(AutoUnavailableInMark);
+            return;
+        }
         AutoMode = on;   // 出ていた答えは消さない（切替で答えは動かさない）
         WriteSelf(() => _cfg.Settings.Mode = on ? "auto" : "manual");
         _cfg.Save();
@@ -385,6 +405,15 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
         _syncingBar = true;
         try
         {
+            // 同じプリセットの投げ方だけを変えた時にも、見張りを切り替える
+            _markMode = _cfg.EffectiveMarkMode();
+            // プリセットを切り替えたら、スクショモードの書き込みはログに残して下ろす（修正J226）
+            string activeNow = _cfg.Settings.PromptActive;
+            if (activeNow != _lastActivePreset)
+            {
+                _lastActivePreset = activeNow;
+                if (Throw is { } thr) thr.OnPresetSwitched();   // 起動の途中（まだ無い）は何もしない
+            }
             AutoMode = _cfg.Settings.Mode == "auto";   // 切り替えても出ていた答えは消さない
             _capture?.ApplyBorderSettings(_cfg.Settings);   // 枠の色・不透明度・太さ
             _capture?.ApplyCaptureAffinity();               // 配信・録画に映す切替
@@ -405,7 +434,7 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
                 _lastPlace = place;
                 if (toOutside)
                 {
-                    if (_panel is { IsVisible: true } p && p.View.ModelText.Length + p.View.ThinkText.Length > 0)
+                    if (_panel is { IsVisible: true, Mark: null } p && p.View.ModelText.Length + p.View.ThinkText.Length > 0)
                         _strip?.AdoptFrom(p.View);
                 }
                 else if (_strip is { IsVisible: true } st && st.View.ModelText.Length + st.View.ThinkText.Length > 0)
@@ -509,6 +538,20 @@ internal sealed class CaptureSession : IThrowOps, IQuickOps, IBarActions, IAnswe
     }
 
     void IThrowOps.LayoutRegionDone(int index) => _panel?.View.LayoutRegionDone(index);
+
+    bool IThrowOps.ShowMark(Views.MarkSurface s) => _panel?.ShowMark(s) == true;
+
+    void IThrowOps.ClearMark(bool fade)
+    {
+        if (_panel is not { Mark: { } mark } p) return;
+        if (fade && p.IsVisible)
+        {
+            _vis.HidePanelFade(onHidden: () => { if (p.Mark == mark) p.ClearMark(); });
+            return;
+        }
+        p.ClearMark();
+        _vis.HidePanelFade();
+    }
 
     // ---------------- クイック・バーへの薄い窓口（本体は QuickReveal / WindowVisibility / WindowPlacer） ----------------
 

@@ -10,7 +10,7 @@ using Xunit;
 namespace Bunnagetaro5.Tests;
 
 /// <summary>
-/// 持ち運び版の印（exe の横の portable.txt）とデータの置き場所。
+/// 持ち運び版の印（exe の横の portable.txt）とデータの置き場所（J189）。
 /// 印が無いふつうの版は今まで通り %APPDATA%\Bunnagetaro5 のままであることも確かめる。
 /// </summary>
 public class PortablePathsTests : IDisposable

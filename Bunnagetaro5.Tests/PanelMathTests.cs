@@ -47,21 +47,7 @@ public class PanelMathTests : IDisposable
 
     private static void Pump(Dispatcher d, int ms) => TestUtil.Pump(ms);
 
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? err = null;
-        var th = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception e) { err = e; }
-        });
-        th.SetApartmentState(ApartmentState.STA);
-        th.Start();
-        th.Join(TimeSpan.FromSeconds(60));
-        if (err is not null) throw err;
-        return result;
-    }
+    private static T OnSta<T>(Func<T> body) => TestUtil.OnSta(body, 60, throwOnTimeout: false);
 
     private static object? CallPriv(object o, string name)
         => o.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -416,7 +402,7 @@ public class PanelMathTests : IDisposable
             Assert.Equal("$$x^2 + y^2$$", fc.Tag as string);
             var cm = fc.ContextMenu;
             Assert.NotNull(cm);
-            Assert.Equal(3, cm!.Items.Count);   // LaTeXでコピー・画像でコピー・直す…
+            Assert.Equal(3, cm!.Items.Count);   // LaTeXでコピー・画像でコピー・直す…（修正J155）
             Assert.Equal("LaTeXでコピー", ((MenuItem)cm.Items[0]).Header);
             Assert.Equal("画像でコピー", ((MenuItem)cm.Items[1]).Header);
             Assert.Equal("直す…", ((MenuItem)cm.Items[2]).Header);

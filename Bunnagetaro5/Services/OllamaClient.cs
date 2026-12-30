@@ -42,6 +42,14 @@ public static class OllamaClient
     /// <summary>1回のぶん投げ全体の上限。</summary>
     public const int StreamTotalTimeoutSec = 900;
 
+    // 内蔵エンジンと Ollama で同じ時間切れの文を使う。
+    internal static string GenerationTimeoutMessage => Lang.T(
+        $"答えの生成が{StreamTotalTimeoutSec}秒を超えたので打ち切りました",
+        $"Generation took longer than {StreamTotalTimeoutSec} s and was stopped");
+    internal static string ReadTimeoutMessage => Lang.T(
+        $"モデルの返事がありません（{StreamReadTimeoutSec}秒 待ちました）",
+        $"No reply from the model (waited {StreamReadTimeoutSec} s)");
+
     // HttpClientは使い回す（接続の張り直しが軽い）。
     // 接続5秒をハンドラで待つ。
     // テストでは internal の SetHttp で差し替える（本番はここだけ）。
@@ -129,7 +137,37 @@ public static class OllamaClient
     /// 名前が空の行は読み飛ばし、重さが読めなければ0。</summary>
     public static async Task<Dictionary<string, long>> GetTagInfoAsync(string baseUrl, CancellationToken ct = default)
     {
-        if (LocalEngine.Active is { } le) return le.InstalledInfo();   // 持ち運び版: Data の models に入っている物
+        // 内蔵エンジンなら Data の models に入っている物（J213）。
+        // 同じエンジン・同じ URL への問い合わせが走っている間は、新しく送らずにそれの答えを待つ（J215。
+        // 立ち上げの時に 温め・一覧読み・前提チェック が重なって同じことを2〜3回聞いていた）。
+        // 終わった答えは取っておかない（次に聞いた時はまた聞く）。やめる（ct）は待つ側だけをやめる
+        var eng = LlmEngines.Current;
+        Task<Dictionary<string, long>> shared;
+        lock (TagLock)
+        {
+            if (_tagInflight is { } f && ReferenceEquals(f.Engine, eng) && f.Url == baseUrl && !f.Task.IsCompleted)
+            {
+                shared = f.Task;
+                TagShared++;
+            }
+            else
+            {
+                shared = eng.InstalledAsync(baseUrl, CancellationToken.None);
+                _tagInflight = (eng, baseUrl, shared);
+            }
+        }
+        var info = await shared.WaitAsync(ct);
+        return new Dictionary<string, long>(info);   // 受け取った側が書き換えても、ほかの側に響かない
+    }
+
+    private static readonly object TagLock = new();
+    private static (ILlmEngine Engine, string Url, Task<Dictionary<string, long>> Task)? _tagInflight;
+
+    /// <summary>テスト用: 走っている問い合わせの答えを分けて使った回数</summary>
+    internal static int TagShared;
+
+    internal static async Task<Dictionary<string, long>> OllamaTagInfoAsync(string baseUrl, CancellationToken ct)
+    {
         var root = await GetJsonAsync(baseUrl, "/api/tags", ct);
         return ParseTagInfo(root);
     }
@@ -249,14 +287,11 @@ public static class OllamaClient
         name = (name ?? "").Trim();
         if (name.Length == 0) throw new OllamaException(Lang.T("モデル名が空です", "The model name is empty"));
         if (ct.IsCancellationRequested) throw new OllamaCancelledException();
-        if (LocalEngine.Active is { } leP)   // 内蔵エンジン: Hugging Face から models へ落とす（落とせるのは一覧の物だけ）
-        {
-            var entry = LocalCatalog.Find(name) ?? throw new OllamaException(LocalCatalog.MismatchHint(name, true) ?? Lang.T(
-                $"内蔵エンジンでは「{name}」を入れられません（入れられるのは内蔵エンジンの一覧のモデルだけです）",
-                $"The built-in engine cannot install \"{name}\" (only the models in its list)"));
-            await LocalCatalog.DownloadAsync(DownloadHttp, leP.ModelsDir, entry, progress, ct);
-            return;
-        }
+        await LlmEngines.Current.PullAsync(baseUrl, name, progress, ct);   // 内蔵エンジンなら Hugging Face から models へ（J213）
+    }
+
+    internal static async Task OllamaPullAsync(string baseUrl, string name, IProgress<PullProgress>? progress, CancellationToken ct)
+    {
         var payload = new JsonObject { ["model"] = name, ["stream"] = true };
         try
         {
@@ -328,11 +363,11 @@ public static class OllamaClient
     {
         name = (name ?? "").Trim();
         if (name.Length == 0) throw new OllamaException(Lang.T("モデル名が空です", "The model name is empty"));
-        if (LocalEngine.Active is { } leD)   // 持ち運び版: Data の models のフォルダを消す
-        {
-            LocalCatalog.Delete(leD.ModelsDir, name);
-            return;
-        }
+        await LlmEngines.Current.DeleteAsync(baseUrl, name, ct);   // 内蔵エンジンなら Data の models のフォルダを消す（J213）
+    }
+
+    internal static async Task OllamaDeleteAsync(string baseUrl, string name, CancellationToken ct)
+    {
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -381,7 +416,8 @@ public static class OllamaClient
     // ---- 生成設定の手入れ ----
 
     // (key, 下限, 上限, 整数か)
-    // 設定ページの欄の範囲とは別で、「手編集のconfigを送る時に寄せる」範囲。
+    // 送る時に寄せる範囲。設定ページの欄（プリセット・前処理の VLM）も GenRange でこの同じ範囲を使う（J208: 欄では 512 を入れられるのに、
+    // 送る時は黙って 2048 に上げていた。画面の値と実際の値を同じにする）。
     private static readonly (string Key, double Lo, double Hi, bool IsInt)[] OllamaFields =
     {
         ("ollama_num_ctx", 2048, 262144, true),
@@ -389,6 +425,14 @@ public static class OllamaClient
         ("ollama_temperature", 0.0, 2.0, false),
         ("ollama_keep_alive_min", -1, 1440, true),
     };
+
+    /// <summary>生成設定の欄の範囲（下限・上限）。ocr_vlm_* は対になる ollama_* と同じ範囲</summary>
+    internal static (double Lo, double Hi) GenRange(string key)
+    {
+        string k = key.StartsWith("ocr_vlm_", StringComparison.Ordinal) ? "ollama_" + key["ocr_vlm_".Length..] : key;
+        var f = Array.Find(OllamaFields, x => x.Key == k);
+        return f.Key is null ? throw new ArgumentException("unknown generation setting: " + key) : (f.Lo, f.Hi);
+    }
 
     private static readonly Dictionary<string, double> OllamaDefaults = new()
     {
@@ -418,7 +462,7 @@ public static class OllamaClient
         return v;
     }
 
-    private static long GenSettingInt(JsonObject cfg, string key) => (long)GenSetting(cfg, key);
+    internal static long GenSettingInt(JsonObject cfg, string key) => (long)GenSetting(cfg, key);
 
     /// <summary>keep_alive は分で持つ。負＝ずっと載せておく（Ollamaは負の数をそう読む）。
     /// 負は数値 -1、そうでないなら "Nm"。</summary>
@@ -440,9 +484,11 @@ public static class OllamaClient
     // ---- vision 判定（/api/show） ----
 
     /// <summary>capabilities に vision があるか。確認できなければ null。</summary>
-    public static async Task<bool?> ModelHasVisionAsync(JsonObject cfg, string model, CancellationToken ct = default)
+    public static Task<bool?> ModelHasVisionAsync(JsonObject cfg, string model, CancellationToken ct = default)
+        => LlmEngines.Current.HasVisionAsync(cfg, model, ct);   // 内蔵エンジンなら絵の部品（mmproj）があるか（J213）
+
+    internal static async Task<bool?> OllamaHasVisionAsync(JsonObject cfg, string model, CancellationToken ct)
     {
-        if (LocalEngine.Active is { } le) return le.HasVision(model);   // 持ち運び版: 絵の部品（mmproj）があるか
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -487,7 +533,11 @@ public static class OllamaClient
     public static async Task UnloadModelAsync(JsonObject cfg, string model, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(model)) return;
-        if (LocalEngine.Active is { } le) { le.StopIfModel(model); return; }   // 持ち運び版: 載せているのがそのモデルなら止める
+        await LlmEngines.Current.UnloadAsync(cfg, model, ct);   // 内蔵エンジンなら、載せているのがそのモデルの時だけ止める（J213）
+    }
+
+    internal static async Task OllamaUnloadAsync(JsonObject cfg, string model, CancellationToken ct)
+    {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TestTimeout);
         var payload = new JsonObject
@@ -513,12 +563,11 @@ public static class OllamaClient
             try { await UnloadModelAsync(cfg, prevModel!, ct); }
             catch (Exception ex) { AppLog.Warning(Lang.T("前のモデルを降ろせませんでした: ", "Could not unload the previous model: ") + ex.Message); }
         }
-        if (LocalEngine.Active is { } le)   // 持ち運び版: 前のモデルを止めて、このモデルで立ち上げる
-        {
-            if (!string.IsNullOrWhiteSpace(prevModel) && prevModel != model) le.StopIfModel(prevModel!);
-            await le.EnsureAsync(model, (int)GenSettingInt(cfg, "ollama_num_ctx"), ct);
-            return;
-        }
+        await LlmEngines.Current.LoadAsync(cfg, model, ct);   // 内蔵エンジンなら、このモデルで立ち上げる（J213）
+    }
+
+    internal static async Task OllamaLoadAsync(JsonObject cfg, string model, CancellationToken ct)
+    {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(HttpReadTimeout);
         var payload = new JsonObject
@@ -617,157 +666,10 @@ public static class OllamaClient
         lock (ActiveLock) { _activeCts = streamCts; }
         try
         {
-            // 持ち運び版: 内蔵エンジン（llama-server）へ。「やめる」は同じ streamCts で止まる
-            if (LocalEngine.Active is { } local)
-                return await local.StreamChatAsync(cfg, messages, onDelta, onThinking, streamCts.Token, numPredict, deltaMinIntervalSec, stats, statsSink);
-            var t0 = Stopwatch.GetTimestamp();
-            HttpResponseMessage resp;
-            try
-            {
-                using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
-                using var req = new HttpRequestMessage(HttpMethod.Post, Url(BaseOf(cfg), "/api/chat"))
-                {
-                    Content = content,
-                };
-                // 応答はヘッダだけ先に見て、本文は1行ずつ読む（stream:true の NDJSON）
-                resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, streamCts.Token);
-            }
-            catch (OperationCanceledException) when (streamCts.IsCancellationRequested)
-            {
-                throw new OllamaCancelledException();
-            }
-            catch (OperationCanceledException)
-            {
-                // 「やめる」以外のキャンセル（ConnectTimeout / HttpClient.Timeout 等）は時間切れの日本語案内へ
-                throw new OllamaException(Lang.T($"AIサーバーに接続できません（時間切れ: {BaseOf(cfg)}）", $"Cannot connect to the LLM server (timed out: {BaseOf(cfg)})"));
-            }
-
-            using (resp)
-            {
-                if ((int)resp.StatusCode != 200)
-                {
-                    string detail;
-                    try { detail = Truncate(await resp.Content.ReadAsStringAsync(), 200); }
-                    catch { detail = ""; }
-                    if (think.HasValue && detail.ToLowerInvariant().Contains("think"))
-                        throw new OllamaException(Lang.T(
-                            "このモデルは思考の切り替えに対応していません。設定タブの「思考」を「モデル任せ」にしてください（" + Truncate(detail, 120) + "）",
-                            "This model does not support switching thinking. Set \"Thinking\" in Settings to \"Model default\" (" + Truncate(detail, 120) + ")"));
-                    throw new OllamaException($"HTTP {(int)resp.StatusCode}: {detail}");
-                }
-                if (ct.IsCancellationRequested) throw new OllamaCancelledException();
-
-                using var reader = new StreamReader(await resp.Content.ReadAsStreamAsync(streamCts.Token));
-                var parts = new List<string>();
-                var thinkParts = new List<string>();
-                bool doneSeen = false;
-                var deadline = Stopwatch.GetElapsedTime(t0).Add(TimeSpan.FromSeconds(StreamTotalTimeoutSec));
-                double nextPush = 0, nextPushThink = 0;
-
-                while (true)
-                {
-                    if (streamCts.IsCancellationRequested) throw new OllamaCancelledException();
-                    if (Stopwatch.GetElapsedTime(t0) > deadline)
-                        throw new OllamaException(
-                            $"translation generation exceeded {StreamTotalTimeoutSec}s");
-                    string? line;
-                    try
-                    {
-                        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(streamCts.Token);
-                        readCts.CancelAfter(TimeSpan.FromSeconds(StreamReadTimeoutSec));
-                        line = await reader.ReadLineAsync(readCts.Token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // 「やめる」で応答を止めたときは接続エラーの種類はまちまちだが、
-                        // やめた合図として読み替える
-                        if (streamCts.IsCancellationRequested) throw new OllamaCancelledException();
-                        throw new OllamaException(
-                            Lang.T($"model の返事がありません（{StreamReadTimeoutSec}秒 待ちました）", $"No reply from the model (waited {StreamReadTimeoutSec} s)"));
-                    }
-                    catch (IOException ex)
-                    {
-                        if (streamCts.IsCancellationRequested) throw new OllamaCancelledException();
-                        throw new OllamaException(Lang.T("接続が切れました: ", "Connection lost: ") + ex.Message);
-                    }
-                    if (line is null) break;           // 応答の終わり
-                    if (line.Length == 0) continue;
-                    JsonNode? node;
-                    try { node = JsonNode.Parse(line); }
-                    catch (JsonException) { continue; } // 壊れた行は読み飛ばす（Pythonと同じ）
-                    if (node is not JsonObject obj) continue;
-                    if (obj["error"] is { } err &&
-                        (err.GetValueKind() == JsonValueKind.String || err.GetValueKind() == JsonValueKind.Number))
-                        throw new OllamaException(NodeToStr(err));
-
-                    var chunk = StrIn(obj, "message", "content");
-                    if (chunk.Length > 0)
-                    {
-                        if (!stats.ContainsKey("first_token_sec"))
-                            stats["first_token_sec"] = Math.Round(Stopwatch.GetElapsedTime(t0).TotalSeconds, 3);
-                        parts.Add(chunk);
-                        if (onDelta is not null)
-                        {
-                            double now = Stopwatch.GetElapsedTime(t0).TotalSeconds;
-                            if (now >= nextPush)
-                            {
-                                onDelta(string.Concat(parts));
-                                // onDelta（同期UI更新）が間隔より長くかかった時、先に nextPush を足していると
-                                // 次の1トークンで即発火して間引きが壊れる（暴走生成で数分フリーズ）。呼び終わった後から間隔を空ける
-                                nextPush = Stopwatch.GetElapsedTime(t0).TotalSeconds + deltaMinIntervalSec;
-                            }
-                        }
-                    }
-                    // 思考は本文と別の欄で届く。本文の文字数やfirst_token_secには数え入れない
-                    var thinkChunk = StrIn(obj, "message", "thinking");
-                    if (thinkChunk.Length > 0)
-                    {
-                        thinkParts.Add(thinkChunk);
-                        if (onThinking is not null)
-                        {
-                            double tnow = Stopwatch.GetElapsedTime(t0).TotalSeconds;
-                            if (tnow >= nextPushThink)
-                            {
-                                onThinking(string.Concat(thinkParts));
-                                nextPushThink = Stopwatch.GetElapsedTime(t0).TotalSeconds + deltaMinIntervalSec;
-                            }
-                        }
-                    }
-                    if (obj["done"] is { } d && d.GetValueKind() == JsonValueKind.True)
-                    {
-                        doneSeen = true;
-                        string? reason = obj["done_reason"] is { } r && r.GetValueKind() == JsonValueKind.String
-                            ? r.GetValue<string>() : null;
-                        if (thinkParts.Count > 0) stats["thinking_chars"] = string.Concat(thinkParts).Length;
-                        stats["done_reason"] = reason;
-                        stats["total_sec"] = Math.Round(Stopwatch.GetElapsedTime(t0).TotalSeconds, 3);
-                        CopyNum(stats, obj, "prompt_eval_count");
-                        CopyNum(stats, obj, "eval_count");
-                        foreach (var k in new[] { "prompt_eval_duration", "eval_duration", "load_duration", "total_duration" })
-                        {
-                            if (obj[k] is { } dur && dur.GetValueKind() == JsonValueKind.Number)
-                                stats[k + "_ms"] = Math.Round(dur.GetValue<double>() / 1e6, 1);
-                        }
-                        long ev = 0; double dur2 = 0;
-                        if (obj["eval_count"] is { } ec && ec.GetValueKind() == JsonValueKind.Number)
-                            ev = (long)ec.GetValue<double>();
-                        if (obj["eval_duration"] is { } ed && ed.GetValueKind() == JsonValueKind.Number)
-                            dur2 = ed.GetValue<double>();
-                        if (ev > 0 && dur2 > 0)
-                            stats["tokens_per_sec"] = Math.Round(ev / (dur2 / 1e9), 1);
-                        statsSink?.Add(stats);
-                        // done_reason != "stop"（length 等）でも例外にせず途中までの本文を返す。
-                        // 打ち切り理由の案内・印付けは stats["done_reason"] を受ける呼び手側で行う。
-                        break;
-                    }
-                }
-                if (!doneSeen)
-                {
-                    if (streamCts.IsCancellationRequested) throw new OllamaCancelledException();
-                    throw new OllamaException(Lang.T("生成が途中で切れました（接続を確認してください）", "Generation was cut off (check the connection)"));
-                }
-                return string.Concat(parts).Trim();
-            }
+            // どのエンジンへ送るかは LlmEngines.Current で決める（内蔵エンジンなら llama-server へ。J213）。「やめる」は同じ streamCts で止まる
+            return await LlmEngines.Current.StreamChatAsync(
+                new ChatRequest(cfg, messages, payload, onDelta, onThinking, numPredict, deltaMinIntervalSec, stats, statsSink),
+                streamCts.Token);
         }
         finally
         {
@@ -775,6 +677,165 @@ public static class OllamaClient
             {
                 if (ReferenceEquals(_activeCts, streamCts)) _activeCts = null;
             }
+        }
+    }
+
+    /// <summary>Ollama の /api/chat へ流して受け取る（StreamChatAsync の Ollama 用の所。token は「やめる」も含む）</summary>
+    internal static async Task<string> OllamaStreamAsync(ChatRequest rq, CancellationToken token)
+    {
+        var cfg = rq.Cfg;
+        var payload = rq.Payload;
+        var onDelta = rq.OnDelta;
+        var onThinking = rq.OnThinking;
+        double deltaMinIntervalSec = rq.DeltaMinIntervalSec;
+        var stats = rq.Stats;
+        var statsSink = rq.StatsSink;
+        bool? think = ThinkFlag(cfg);
+        var t0 = Stopwatch.GetTimestamp();
+        HttpResponseMessage resp;
+        try
+        {
+            using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+            using var req = new HttpRequestMessage(HttpMethod.Post, Url(BaseOf(cfg), "/api/chat"))
+            {
+                Content = content,
+            };
+            // 応答はヘッダだけ先に見て、本文は1行ずつ読む（stream:true の NDJSON）
+            resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw new OllamaCancelledException();
+        }
+        catch (OperationCanceledException)
+        {
+            // 「やめる」以外のキャンセル（ConnectTimeout / HttpClient.Timeout 等）は時間切れの日本語案内へ
+            throw new OllamaException(Lang.T($"AIサーバーに接続できません（時間切れ: {BaseOf(cfg)}）", $"Cannot connect to the LLM server (timed out: {BaseOf(cfg)})"));
+        }
+
+        using (resp)
+        {
+            if ((int)resp.StatusCode != 200)
+            {
+                string detail;
+                try { detail = Truncate(await resp.Content.ReadAsStringAsync(), 200); }
+                catch { detail = ""; }
+                if (think.HasValue && detail.ToLowerInvariant().Contains("think"))
+                    throw new OllamaException(Lang.T(
+                        "このモデルは思考の切り替えに対応していません。設定タブの「思考」を「モデル任せ」にしてください（" + Truncate(detail, 120) + "）",
+                        "This model does not support switching thinking. Set \"Thinking\" in Settings to \"Model default\" (" + Truncate(detail, 120) + ")"));
+                throw new OllamaException($"HTTP {(int)resp.StatusCode}: {detail}");
+            }
+            if (token.IsCancellationRequested) throw new OllamaCancelledException();
+
+            using var reader = new StreamReader(await resp.Content.ReadAsStreamAsync(token));
+            var parts = new List<string>();
+            var thinkParts = new List<string>();
+            bool doneSeen = false;
+            var deadline = Stopwatch.GetElapsedTime(t0).Add(TimeSpan.FromSeconds(StreamTotalTimeoutSec));
+            double nextPush = 0, nextPushThink = 0;
+
+            while (true)
+            {
+                if (token.IsCancellationRequested) throw new OllamaCancelledException();
+                if (Stopwatch.GetElapsedTime(t0) > deadline)
+                    throw new OllamaException(GenerationTimeoutMessage);
+                string? line;
+                try
+                {
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    readCts.CancelAfter(TimeSpan.FromSeconds(StreamReadTimeoutSec));
+                    line = await reader.ReadLineAsync(readCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 「やめる」で応答を止めたときは接続エラーの種類はまちまちだが、
+                    // やめた合図として読み替える
+                    if (token.IsCancellationRequested) throw new OllamaCancelledException();
+                    throw new OllamaException(ReadTimeoutMessage);
+                }
+                catch (IOException ex)
+                {
+                    if (token.IsCancellationRequested) throw new OllamaCancelledException();
+                    throw new OllamaException(Lang.T("接続が切れました: ", "Connection lost: ") + ex.Message);
+                }
+                if (line is null) break;           // 応答の終わり
+                if (line.Length == 0) continue;
+                JsonNode? node;
+                try { node = JsonNode.Parse(line); }
+                catch (JsonException) { continue; } // 壊れた行は読み飛ばす（Pythonと同じ）
+                if (node is not JsonObject obj) continue;
+                if (obj["error"] is { } err &&
+                    (err.GetValueKind() == JsonValueKind.String || err.GetValueKind() == JsonValueKind.Number))
+                    throw new OllamaException(NodeToStr(err));
+
+                var chunk = StrIn(obj, "message", "content");
+                if (chunk.Length > 0)
+                {
+                    if (!stats.ContainsKey("first_token_sec"))
+                        stats["first_token_sec"] = Math.Round(Stopwatch.GetElapsedTime(t0).TotalSeconds, 3);
+                    parts.Add(chunk);
+                    if (onDelta is not null)
+                    {
+                        double now = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+                        if (now >= nextPush)
+                        {
+                            onDelta(string.Concat(parts));
+                            // onDelta（同期UI更新）が間隔より長くかかった時、先に nextPush を足していると
+                            // 次の1トークンで即発火して間引きが壊れる（暴走生成で数分フリーズ）。呼び終わった後から間隔を空ける
+                            nextPush = Stopwatch.GetElapsedTime(t0).TotalSeconds + deltaMinIntervalSec;
+                        }
+                    }
+                }
+                // 思考は本文と別の欄で届く。本文の文字数やfirst_token_secには数え入れない
+                var thinkChunk = StrIn(obj, "message", "thinking");
+                if (thinkChunk.Length > 0)
+                {
+                    thinkParts.Add(thinkChunk);
+                    if (onThinking is not null)
+                    {
+                        double tnow = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+                        if (tnow >= nextPushThink)
+                        {
+                            onThinking(string.Concat(thinkParts));
+                            nextPushThink = Stopwatch.GetElapsedTime(t0).TotalSeconds + deltaMinIntervalSec;
+                        }
+                    }
+                }
+                if (obj["done"] is { } d && d.GetValueKind() == JsonValueKind.True)
+                {
+                    doneSeen = true;
+                    string? reason = obj["done_reason"] is { } r && r.GetValueKind() == JsonValueKind.String
+                        ? r.GetValue<string>() : null;
+                    if (thinkParts.Count > 0) stats["thinking_chars"] = string.Concat(thinkParts).Length;
+                    stats["done_reason"] = reason;
+                    stats["total_sec"] = Math.Round(Stopwatch.GetElapsedTime(t0).TotalSeconds, 3);
+                    CopyNum(stats, obj, "prompt_eval_count");
+                    CopyNum(stats, obj, "eval_count");
+                    foreach (var k in new[] { "prompt_eval_duration", "eval_duration", "load_duration", "total_duration" })
+                    {
+                        if (obj[k] is { } dur && dur.GetValueKind() == JsonValueKind.Number)
+                            stats[k + "_ms"] = Math.Round(dur.GetValue<double>() / 1e6, 1);
+                    }
+                    long ev = 0; double dur2 = 0;
+                    if (obj["eval_count"] is { } ec && ec.GetValueKind() == JsonValueKind.Number)
+                        ev = (long)ec.GetValue<double>();
+                    if (obj["eval_duration"] is { } ed && ed.GetValueKind() == JsonValueKind.Number)
+                        dur2 = ed.GetValue<double>();
+                    if (ev > 0 && dur2 > 0)
+                        stats["tokens_per_sec"] = Math.Round(ev / (dur2 / 1e9), 1);
+                    statsSink?.Add(stats);
+                    // done_reason != "stop"（length 等）でも例外にせず途中までの本文を返す。
+                    // 打ち切り理由の案内・印付けは stats["done_reason"] を受ける呼び手側で行う。
+                    break;
+                }
+            }
+            if (!doneSeen)
+            {
+                if (token.IsCancellationRequested) throw new OllamaCancelledException();
+                throw new OllamaException(Lang.T("生成が途中で切れました（接続を確認してください）", "Generation was cut off (check the connection)"));
+            }
+            return string.Concat(parts).Trim();
         }
     }
 

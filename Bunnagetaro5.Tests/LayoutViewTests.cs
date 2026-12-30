@@ -98,7 +98,7 @@ public sealed class LayoutViewTests : IDisposable
         });
     }
 
-    /// <summary>区画の答えが出来上がったら、全部の区画の終わりを待たずにその区画だけ表へ組み替える</summary>
+    /// <summary>修正J187: 区画の答えが出来上がったら、全部の区画の終わりを待たずにその区画だけ表へ組み替える</summary>
     [Fact]
     public void J187_読み終わった区画は最後の区画を待たずに表になる()
     {
@@ -453,6 +453,36 @@ public sealed class LayoutViewTests : IDisposable
             double x = Canvas.GetLeft(b0) + 8;
             double y = Canvas.GetTop(b0) + 8;
             Assert.True(v.IsOverLayoutTextAt(new Point(x, y)));
+        });
+    }
+
+    /// <summary>区画の右クリックの中の、ある見出しの項目</summary>
+    private static MenuItem ItemOf(AnswerView block, string ja)
+    {
+        var menu = block.Body.ContextMenu!;
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        return menu.Items.OfType<MenuItem>().First(m => m.Header is string h && h == ja);
+    }
+
+    [Fact]
+    public void J204_まとまりが1つだけの時は_このまとまりをコピーを出さず_すべてだけ出す()
+    {
+        OnSta(() =>
+        {
+            var one = NewView();
+            one.SetLayout(new[] { new OcrBlock("STAFF ONLY", 0.10, 0.10, 0.30, 0.10) });
+            one.ApplyBody("関係者以外立入禁止");
+            Layout(one, 400, 300);
+            Assert.Single(one.LayoutBlocks);
+            Assert.Equal(Visibility.Collapsed, ItemOf(one.LayoutBlocks[0], "このまとまりをコピー").Visibility);
+            Assert.Equal(Visibility.Visible, ItemOf(one.LayoutBlocks[0], "答えをすべてコピー").Visibility);
+
+            var two = NewView();
+            two.SetLayout(Two);
+            two.ApplyBody("関係者以外立入禁止\n夜明けまで営業");
+            Layout(two, 400, 300);
+            Assert.Equal(2, two.LayoutBlocks.Count);
+            Assert.Equal(Visibility.Visible, ItemOf(two.LayoutBlocks[0], "このまとまりをコピー").Visibility);
         });
     }
 }

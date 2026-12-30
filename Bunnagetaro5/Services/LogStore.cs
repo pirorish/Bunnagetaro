@@ -158,10 +158,15 @@ public sealed class LogStore
     public Func<JsonObject>? ShotsCfg { get; set; }
 
     private readonly Dictionary<string, Dictionary<string, object?>> _shotCtx = new();
+    private readonly Dictionary<string, JsonObject> _shotCfg = new();
     private readonly object _shotCtxLock = new();
 
-    private JsonObject CfgForShots()
+    /// <summary>その条目の shots に使う設定。ぶん投げた時の写しがあればそれ、無ければ ShotsCfg、それも無ければ既定</summary>
+    private JsonObject CfgForShots(string? eid = null)
     {
+        if (eid is not null)
+            lock (_shotCtxLock)
+                if (_shotCfg.TryGetValue(eid, out var snap)) return snap;
         try
         {
             return ShotsCfg?.Invoke() ?? ConfigStore.DefaultConfig();
@@ -217,9 +222,11 @@ public sealed class LogStore
     public (JsonObject Entry, Task PersistTask) AddPendingDeferred(
         BitmapSource img, string model, string source,
         Dictionary<string, object?>? extra = null,
-        BitmapSource? prepared = null, byte[]? sendPng = null)
+        BitmapSource? prepared = null, byte[]? sendPng = null, JsonObject? shotsCfg = null)
     {
         string eid = NewId();
+        // shots（スクショの控え）は、ぶん投げた時の設定（プリセットを重ねた写し）で残す。Finish まで同じ物を使う
+        if (shotsCfg is not null) lock (_shotCtxLock) _shotCfg[eid] = shotsCfg;
         var entry = new JsonObject
         {
             ["id"] = eid,
@@ -338,9 +345,9 @@ public sealed class LogStore
     {
         try
         {
-            JsonObject cfg = CfgForShots();
-            if (!ShouldSaveShots(cfg)) return;
             string eid = GetStr(entry, "id") ?? "";
+            JsonObject cfg = CfgForShots(eid);
+            if (!ShouldSaveShots(cfg)) return;
             Dictionary<string, object?> names = ShotArchive.SaveImages(
                 cfg, _paths, img, prepared: prepared,
                 tsLocal: GetStr(entry, "ts") ?? "", eid: eid, sendPng: sendPng);
@@ -359,12 +366,13 @@ public sealed class LogStore
         try
         {
             string eid = GetStr(entry, "id") ?? "";
-            JsonObject cfg = CfgForShots();
+            JsonObject cfg = CfgForShots(eid);
             Dictionary<string, object?>? ctxNode;
             lock (_shotCtxLock)
             {
                 _shotCtx.TryGetValue(eid, out ctxNode);
                 _shotCtx.Remove(eid);
+                _shotCfg.Remove(eid);
             }
             if (!ShouldSaveShots(cfg)) return;
             ctxNode ??= new Dictionary<string, object?>();
@@ -538,6 +546,14 @@ public sealed class LogStore
     public List<JsonObject> Snapshot()
     {
         lock (_lock) return new List<JsonObject>(Entries);
+    }
+
+    /// <summary>条目の画像を差し替える（スクショモードで、ログに残した後に書き足した時。修正J226）。書けたら true</summary>
+    public bool ReplaceImage(JsonObject entry, byte[] png)
+    {
+        string? img = GetStr(entry, "image");
+        if (string.IsNullOrEmpty(img)) return false;
+        return SavePngBytes(png, Path.GetFileName(img)) is not null;
     }
 
     /// <summary>条目の画像実体。entries.jsonが外部改変されても ImagesDir 直下しか指さないよう名前だけ使う。</summary>

@@ -27,7 +27,7 @@ public partial class AnswerView
 
     /// <summary>区画の割合を掛ける広さ（DIP）。縁で窓の大きさを変え始めるまでは今の描き板の広さに付いていき、
     /// 変え始めたらその時の広さで止める（区画は撮った時の画面の位置に残す。広げると枠だけ広がり、縮めると外は切れる）。
-    /// 並べ始めた時の広さで止めると、描き板がまだ伸びきる前の広さで固まって区画が上へ縮む</summary>
+    /// 並べ始めた時の広さで止めると、描き板がまだ伸びきる前の広さで固まって区画が上へ縮む（修正J145）</summary>
     private double _layoutBaseW, _layoutBaseH;
     /// <summary>広さを止めた（縁で大きさを変え始めた）。新しい区画を並べると false に戻る</summary>
     private bool _layoutBasePinned;
@@ -123,7 +123,12 @@ public partial class AnswerView
         menu.Items.Add(miSel);
         menu.Items.Add(miOne);
         menu.Items.Add(miAll);
-        menu.Opened += (_, _) => miSel.IsEnabled = SelectedText().Length > 0;
+        menu.Opened += (_, _) =>
+        {
+            miSel.IsEnabled = SelectedText().Length > 0;
+            // まとまりが1つだけの時は「このまとまり」と「すべて」が同じ中身なので、「すべて」だけを出す
+            miOne.Visibility = parent.LayoutBlocks.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        };
         AddTableEditItem(menu);
         _body.ContextMenu = menu;
     }
@@ -163,7 +168,7 @@ public partial class AnswerView
         }
     }
 
-    /// <summary>n 番目の区画の答えが出来上がった。その区画だけ、全部の区画の終わりを待たずに表などへ組み替える。
+    /// <summary>修正J187: n 番目の区画の答えが出来上がった。その区画だけ、全部の区画の終わりを待たずに表などへ組み替える。
     /// 位置の反映で見せていない・吸い込み中（終わった時にまとめて組み替える）・文がまだ無い時は何もしない</summary>
     public void LayoutRegionDone(int index)
     {

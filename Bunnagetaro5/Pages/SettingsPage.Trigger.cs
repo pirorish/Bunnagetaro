@@ -27,8 +27,8 @@ public partial class SettingsPage
         host.Children.Add(Section(Lang.T("自動トリガ", "Auto trigger")));
 
         _modeChk = MakeSwitch("ModeChk", _cfg.Settings.Mode == "auto");
-        _modeChk.Checked += (_, _) => { if (_filling) return; WriteSelf(() => _cfg.Settings.Mode = "auto"); SaveSoon(); };
-        _modeChk.Unchecked += (_, _) => { if (_filling) return; WriteSelf(() => _cfg.Settings.Mode = "manual"); SaveSoon(); };
+        _modeChk.Checked += ModeChanged;
+        _modeChk.Unchecked += ModeChanged;
         var trigOnRow = new SettingRow(Lang.T("自動トリガ", "Auto trigger"), Lang.T("画面の変化が止まったら自動でぶん投げます", "Throws automatically when the screen stops changing"), _modeChk);
 
         _trigNums.Clear();
@@ -52,6 +52,19 @@ public partial class SettingsPage
 
         host.Children.Add(MakeGroupCard(trigOnRow, MakeExpertWrap(expStack, withTopDivider: true)));
         host.Children.Add(MakeExpertWrap(Subtle(Lang.T("動き・静止の判定しきい値", "Thresholds for moving / still detection"))));
+    }
+
+    private void ModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_filling) return;
+        if (_cfg.EffectiveMarkMode())
+        {
+            SyncModeFromBar(_cfg.Settings.Mode == "auto");
+            _setStatus(Session.CaptureSession.AutoUnavailableInMark);
+            return;
+        }
+        WriteSelf(() => _cfg.Settings.Mode = _modeChk.IsChecked == true ? "auto" : "manual");
+        SaveSoon();
     }
 }
 

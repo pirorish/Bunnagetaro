@@ -11,7 +11,7 @@ public sealed record LocalCatalogEntry(string Name, string TitleJa, string Title
 
 /// <summary>
 /// 内蔵エンジンで落とせるモデルの一覧（翻訳 0.8B・2B、OCR・数式、表）と、落とす・消す。落とし先は models\&lt;名前&gt;\（持ち運び版は Data の中）。
-/// 大きさは Hugging Face で確かめた値。
+/// 大きさは 2026-12-06〜07 に Hugging Face で確かめた値。
 /// </summary>
 public static class LocalCatalog
 {
@@ -23,11 +23,11 @@ public static class LocalCatalog
     public static readonly LocalCatalogEntry Table = new("PaddleOCR-VL-1.8", "表", "Table", "PaddlePaddle/PaddleOCR-VL-1.8-GGUF",
         new[] { "PaddleOCR-VL-1.8-GGUF.gguf", "PaddleOCR-VL-1.8-GGUF-mmproj.gguf" }, 1_820_000_000L, "約 1.8 GB", "~1.8 GB");
 
-    /// <summary>翻訳のモデル（PLaMo 3 Translate 0.8B。既定。文字だけを渡すので絵の部品は無い）</summary>
+    /// <summary>翻訳のモデル（PLaMo 3 Translate 0.8B。既定。文字だけを渡すので絵の部品は無い。J202）</summary>
     public static readonly LocalCatalogEntry TranslateSmall = new(TranslateSmallName, "翻訳（0.8B）", "Translate (0.8B)", "pfnet/plamo-3-translate-0.8b-GGUF",
         new[] { "plamo-3-translate-0.8b-Q4_K_M.gguf" }, 570_000_000L, "約 0.6 GB", "~0.6 GB");
 
-    /// <summary>翻訳のモデル（PLaMo 3 Translate 2B・精度重視。絵の部品は無い）</summary>
+    /// <summary>翻訳のモデル（PLaMo 3 Translate 2B・精度重視。絵の部品は無い。J202）</summary>
     public static readonly LocalCatalogEntry TranslateLarge = new(TranslateLargeName, "翻訳（2B・精度重視）", "Translate (2B, high accuracy)", "pfnet/plamo-3-translate-2b-GGUF",
         new[] { "plamo-3-translate-2b-Q4_K_M.gguf" }, 1_800_000_000L, "約 1.8 GB", "~1.8 GB");
 
@@ -45,7 +45,7 @@ public static class LocalCatalog
     public const string TranslateSmallName = "plamo-3-translate-0.8b";
     public const string TranslateLargeName = "plamo-3-translate-2b";
 
-    /// <summary>内蔵エンジンのモデルの名前と、対になる Ollama の名前。
+    /// <summary>内蔵エンジンのモデルの名前と、対になる Ollama の名前（J201）。
     /// 知らせの文（「代わりは…です」）と、新しく入れた人の既定のプリセットを作る時だけに使う。
     /// 切り替えやプリセットの書き換えには使わない（人が見る設定の欄を、アプリが勝手に書き換えない）</summary>
     public static readonly (string Builtin, string Ollama)[] Pairs =
@@ -161,6 +161,8 @@ public static class LocalCatalog
             bool known = sizes.All(s => s > 0);
             long doneBefore = 0;
             progress?.Report(new OllamaClient.PullProgress("pulling manifest", 0, known ? total : 0, known ? 0.0 : null));
+            // 全部のファイルを .part で落とし終えてから、まとめて本名にする（J207）。1つずつ本名にすると、
+            // 本体だけ本名になった所で切れた時に「入っている」と見えて、絵の部品が無いまま使われていた
             for (int i = 0; i < e.Files.Length; i++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -172,12 +174,19 @@ public static class LocalCatalog
                     continue;
                 }
                 long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+                if (sizes[i] > 0 && have == sizes[i])
+                {
+                    // このファイルは前に落とし終えている（まとめて本名にする前に切れた）
+                    doneBefore += have;
+                    Report(progress, e.Files[i], doneBefore, total, known);
+                    continue;
+                }
                 using var req = new HttpRequestMessage(HttpMethod.Get, UrlOf(e, e.Files[i]));
                 if (have > 0) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
                 using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && sizes[i] > 0 && have == sizes[i])
+                if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && have > 0)
                 {
-                    // すでに全部ある（名前を替える所で切れた）
+                    // 続きを頼んだら「もう無い」＝ .part は最後まである
                 }
                 else
                 {
@@ -204,9 +213,15 @@ public static class LocalCatalog
                         }
                     }
                 }
-                File.Move(part, final, true);
-                doneBefore += new FileInfo(final).Length;
+                doneBefore += new FileInfo(part).Length;
                 Report(progress, e.Files[i], doneBefore, total, known);
+            }
+            // 全部そろった: まとめて本名にする（本体を最後にする。途中で切れても、本体が無ければ「入っていない」のまま）
+            foreach (int i in Enumerable.Range(0, e.Files.Length).OrderBy(i => i == 0 ? 1 : 0))
+            {
+                string final = Path.Combine(dir, e.Files[i]);
+                string part = final + ".part";
+                if (File.Exists(part)) File.Move(part, final, true);
             }
             progress?.Report(new OllamaClient.PullProgress("success", doneBefore, known ? total : doneBefore, 1.0));
         }
@@ -247,13 +262,13 @@ public static class LocalCatalog
     }
 
     /// <summary>モデルを消す（フォルダごと）。載せているエンジンは先に止める。無ければ「そのモデルはありません」</summary>
-    public static void Delete(string modelsDir, string model)
+    public static void Delete(string modelsDir, string model, LocalEngine? running = null)
     {
         string name = LocalModels.DirNameOf(Canonical(model));
         string dir = Path.Combine(modelsDir, name);
         if (name.Length == 0 || !Directory.Exists(dir))
             throw new OllamaException(Lang.T("そのモデルはありません: ", "No such model: ") + model);
-        LocalEngine.Active?.StopIfModel(name);
+        running?.StopIfModel(name);   // 消すエンジン自身が渡す（J213）
         try { Directory.Delete(dir, true); }
         catch (Exception ex) { throw new OllamaException(Lang.T("消せませんでした: ", "Could not delete: ") + ex.Message); }
     }

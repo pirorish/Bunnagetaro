@@ -272,7 +272,8 @@ public class ImagePrepArchiveTests : IDisposable
     public void EnvInfoはアプリとPCの状勢を1度だけ集める()
     {
         var e = ShotArchive.EnvInfo();
-        Assert.Equal("", e["app_version"]);
+        // 版は本体の窓を作る時に入る（J206）。最初に集めた時の値を覚えるので、テストの順によって空か今の版
+        Assert.Contains((string?)e["app_version"], new[] { "", AppVersion.Text });
         Assert.False(string.IsNullOrEmpty((string?)e["os"]));
         Assert.False(string.IsNullOrEmpty((string?)e["machine"]));
         Assert.True((double)e["ram_gb"]! > 0);
@@ -532,5 +533,77 @@ public class ImagePrepArchiveTests : IDisposable
             release.Set();
             await finishTask;
         }
+    }
+
+    // ============================================================
+    // J206: 「スクショの控えを残す」が本番でつながっている
+    // ============================================================
+
+    [Fact]
+    public void J206_ぶん投げた時の設定の写しで控えを残す_ShotsCfgが無くても残る()
+    {
+        Paths paths = TempPaths();
+        var store = new LogStore(paths);   // ShotsCfg はつながない（写しだけで残ることを確かめる）
+        var snap = new JsonObject { ["model"] = "", ["shots_dir"] = "", ["save_shots"] = true };
+        var (entry, persist) = store.AddPendingDeferred(Gray(700, 500, 128), "m", "manual", null, null, null, shotsCfg: snap);
+        persist.GetAwaiter().GetResult();
+        string eid = entry["id"]!.GetValue<string>();
+        Assert.Single(Directory.GetFiles(paths.DefaultShotsDir, $"*{eid}-raw.png"));
+        store.Finish(entry, "答え", "ok");
+        Assert.Single(Directory.GetFiles(paths.DefaultShotsDir, $"*{eid}*.json"));
+
+        // 写しが save_shots=false なら、ShotsCfg が true を返しても残さない（ぶん投げた時の設定に従う）
+        var store2 = new LogStore(paths);
+        store2.ShotsCfg = () => new JsonObject { ["save_shots"] = true };
+        var (e2, p2) = store2.AddPendingDeferred(Gray(700, 500, 128), "m", "manual", null, null, null,
+            shotsCfg: new JsonObject { ["save_shots"] = false });
+        p2.GetAwaiter().GetResult();
+        string eid2 = e2["id"]!.GetValue<string>();
+        Assert.Empty(Directory.GetFiles(paths.DefaultShotsDir, $"*{eid2}*"));
+    }
+
+    [Fact]
+    public void J206_本体の窓を作ると控えの設定がつながり_版も入る()
+    {
+        Paths paths = TempPaths();
+        TestUtil.OnSta(() =>
+        {
+            TestUtil.EnsureAppResources();
+            var cfg = new ConfigStore(paths);
+            cfg.Load();
+            cfg.Settings.SaveShots = true;
+            var w = new MainWindow(paths, cfg);
+            try
+            {
+                var store = TestUtil.Get<LogStore>(w, "_store");
+                Assert.NotNull(store.ShotsCfg);
+                Assert.True(LogStore.ShouldSaveShots(store.ShotsCfg!()));
+                Assert.Equal(AppVersion.Text, ShotArchive.AppVersion);
+            }
+            finally { w.Close(); }
+        });
+    }
+
+    [Fact]
+    public void J206_内蔵エンジンの時は控えのモデル情報をOllamaに問い合わせず使っているファイルの名前を残す()
+    {
+        Paths paths = TempPaths();
+        string models = Path.Combine(paths.Root, "models");
+        string dir = Path.Combine(models, "glm-ocr");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "GLM-OCR-Q8_0.gguf"), new byte[] { 1 });
+        File.WriteAllBytes(Path.Combine(dir, "mmproj-GLM-OCR-Q8_0.gguf"), new byte[] { 1 });
+        var engine = new LocalEngine(Path.Combine(paths.Root, "none.exe"), models);
+        LocalEngine.Enable(engine);
+        try
+        {
+            ShotArchive.ClearModelInfoCache();
+            var info = ShotArchive.ModelInfo(new JsonObject { ["model"] = "glm-ocr", ["base_url"] = "http://127.0.0.1:1" });
+            Assert.Equal("llama.cpp (built-in)", info["engine"]);
+            Assert.Equal("GLM-OCR-Q8_0.gguf", info["gguf"]);
+            Assert.Equal("mmproj-GLM-OCR-Q8_0.gguf", info["mmproj"]);
+            Assert.False(info.ContainsKey("model_info_error"));
+        }
+        finally { LocalEngine.Disable(); }
     }
 }

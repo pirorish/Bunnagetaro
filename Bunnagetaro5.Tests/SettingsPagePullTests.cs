@@ -16,7 +16,7 @@ using Xunit;
 
 namespace Bunnagetaro5.Tests;
 
-/// <summary>設定の「モデル」カード（既定モデルの一覧・ほかのモデルの入れる／消す）。
+/// <summary>設定の「モデル」カード（おすすめの一覧・ほかのモデルの入れる／消す。MODEL_PULL_ROUND1 J169〜J171）。
 /// 作り物の HTTP で /api/pull と /api/tags を返す。</summary>
 public class SettingsPagePullTests : IDisposable
 {
@@ -146,7 +146,7 @@ public class SettingsPagePullTests : IDisposable
             TestUtil.EnsureAppResources();
             var cfg = new ConfigStore(_paths);
             cfg.Load();
-            cfg.SetStr("engine", "ollama");   // Ollama の「モデル」のカードを試す（新規は内蔵エンジンが既定）
+            cfg.SetStr("engine", "ollama");   // Ollama の「モデル」のカードを試す（新規は内蔵エンジンが既定。J199）
             var page = new SettingsPage(cfg, () => { }, _ => { });
             var win = new Window { Content = page, Width = 760, Height = 820, ShowActivated = false };
             win.Show();
@@ -330,7 +330,7 @@ public class SettingsPagePullTests : IDisposable
         });
     }
 
-    // ---- おすすめの一覧 ----
+    // ---- おすすめの一覧（J171） ----
 
     [Fact]
     public void おすすめの行は入っていなければ入れる_入っていれば入っていますと消す_一覧を取っていなくても入れるは押せる()

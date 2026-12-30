@@ -162,7 +162,7 @@ public partial class AnswerView
             if (c.ColSpan == 1)
                 w[c.Col] = Math.Max(w[c.Col], Math.Min(40.0, c.Text.Split('\n').Max(LineUnits)));
         // 星の数は合計1にして渡す。FlowDocument の表は星の合計が大きいと1つを表の幅の1%のように扱い、
-        // 合計が100を超えた分だけ最後の列が細くつぶれて縦書きのように折り返していた（測って確かめた）
+        // 合計が100を超えた分だけ最後の列が細くつぶれて縦書きのように折り返していた（修正J186。測って確かめた）
         double sum = w.Sum();
         foreach (double x in w) table.Columns.Add(new TableColumn { Width = new GridLength(x / sum, GridUnitType.Star) });
         var group = new TableRowGroup();

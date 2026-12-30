@@ -11,7 +11,7 @@ namespace Bunnagetaro5.Services;
 public sealed partial class ConfigStore
 {
     /// <summary>「既定値そのものが入っていた項目」だけを新しい既定へ寄せる
-    /// <summary>前処理（VLM）の生成の値が無い（前の版の）設定は、今まで VLM にも使っていた AI処理の値を写して始める
+    /// <summary>修正J122: 前処理（VLM）の生成の値が無い（前の版の）設定は、今まで VLM にも使っていた AI処理の値を写して始める
     /// （動きを変えない）。グローバルとプリセットの専用の設定の両方</summary>
     private static void SeedVlmGen(JsonObject saved)
     {
@@ -30,7 +30,7 @@ public sealed partial class ConfigStore
     private void ApplyDefaultMigrations(JsonObject saved)
     {
         MigratePresetsV5(saved);
-        SeedVlmGen(saved);   // 
+        SeedVlmGen(saved);   // 修正J122
         // Markdown の変換を足す前の版の設定: 既定の「OCR」プリセットだけ OFF にする（読んだ文字の * # | をそのまま出す）
         if (!saved.ContainsKey("convert_markdown") && GetRaw(saved, "prompts") is JsonArray mdArr)
             foreach (var po in mdArr.OfType<JsonObject>())
@@ -185,10 +185,29 @@ public sealed partial class ConfigStore
         List<string> offered = GetRaw(saved, "presets_offered") is JsonArray oa
             ? oa.Select(x => NodeToStr(x)).Where(s => s.Length > 0).ToList()
             : new List<string> { DefaultPromptName };
+        // 修正J226: 「マーキング」（修正J224 の名前）は「スクショモード」と同じ物。名前を直し、出したことにする
+        const int markIndex = 4;
+        if (offered.Any(o => OldMarkPresetNames.Contains(o)))
+        {
+            offered.RemoveAll(o => OldMarkPresetNames.Contains(o));
+            if (!offered.Contains(PresetNameFor(markIndex, false))) offered.Add(PresetNameFor(markIndex, false));
+        }
+        var namesNow = new HashSet<string>(items.OfType<JsonObject>().Select(p => NodeToStr(p["name"])));
+        foreach (var p in items.OfType<JsonObject>())
+        {
+            string nm = NodeToStr(p["name"]);
+            if (!OldMarkPresetNames.Contains(nm) || p["settings"] is not JsonObject ms || NodeToStr(ms["throw_mode"]).Trim() != ThrowModeMark) continue;
+            string neu = PresetNameFor(markIndex, nm == "Mark");
+            if (namesNow.Contains(neu)) continue;   // 同じ名前の自作があれば直さない
+            p["name"] = neu;
+            namesNow.Add(neu);
+            if (NodeToStr(Root["prompt_active"]) == nm) Root["prompt_active"] = neu;
+            if (NodeToStr(saved["prompt_active"]) == nm) saved["prompt_active"] = neu;
+        }
         var have = new HashSet<string>(items.OfType<JsonObject>().Select(p => NodeToStr(p["name"])));
         var added = new List<string>();
         // 印は日本語の名前で持つ（presets_offered に残る値。言語を変えても同じ物を二度足さない）。
-        // 足す時の名前は今の言語。日本語の名前でも English の名前でも、持っていれば足さない
+        // 足す時の名前は今の言語。日本語の名前でも English の名前でも、持っていれば足さない（修正J151）
         var defaults = DefaultPresets();
         for (int i = 0; i < defaults.Count; i++)
         {
@@ -307,13 +326,14 @@ public sealed partial class ConfigStore
                 items.Add(item);
             }
         }
-        if (items.Count == 0)
+        // スクショモード（AI に投げない。修正J224）だけ残っていても、投げる物が無いので「翻訳」を頭に入れる
+        if (items.OfType<JsonObject>().All(p => p["settings"] is JsonObject s && NodeToStr(s["throw_mode"]).Trim() == ThrowModeMark))
         {
             // 登録が無い＝古いconfig（prompt だけの形）か、一覧が壊れている状態。
             // 古いconfigのほうは「翻訳」として立ち上げる
             string old = NodeToStr(Root["prompt"]).Trim();
             // 既定で埋めただけの文（PLaMo 用）なら、既定の「翻訳」を専用の設定ごと入れる
-            items.Add(old.Length == 0 || old == DefaultPrompt.Trim() ? DefaultTranslatePreset()
+            items.Insert(0, old.Length == 0 || old == DefaultPrompt.Trim() ? DefaultTranslatePreset()
                 : new JsonObject { ["name"] = DefaultPromptName, ["text"] = old, ["use_global"] = true });
             if (hadSaved)
                 Migrations.Add(Lang.T("ぶん投げ文を「翻訳」として登録しました（設定タブで増やせます）", "Registered the prompt as the \"Translate\" preset (you can add more in Settings)"));

@@ -27,6 +27,11 @@ public partial class SettingsPage
     private StackPanel _layBody = null!, _preBody = null!, _aiBody = null!;
     private TextBlock _aiNote = null!;
     private TextBlock? _flowSummaryText;
+    /// <summary>プリセット「スクショモード」の時に出す説明と、その時に隠す処理の流れ・出力の欄（修正J224）</summary>
+    private FrameworkElement? _markNote, _flowStack, _outSection, _outCard;
+    private CheckBox _markAutoCopyChk = null!;
+    /// <summary>今のプリセットがスクショモード（throw_mode = mark）。処理の流れの箱を触らないので throw_mode は書き換わらない</summary>
+    private bool _flowMark;
     private StackPanel _builtinSizePanel = null!, _ocrVlmPanel = null!;
     /// <summary>AI処理を OFF にしている時に効かない、流れの外の項目（「たずねる」欄）</summary>
     private readonly List<FrameworkElement> _aiOffUnused = new();
@@ -143,11 +148,11 @@ public partial class SettingsPage
         vlmPromptHost.Children.Add(_ocrVlmPromptBox);
 
         var vlmExp = new StackPanel();
-        var vCtx = AddNum(null, Lang.T("コンテキスト長", "Context length"), "ocr_vlm_num_ctx", 512, 131072, true, 8192, GenScope, PresetAfter, "VlmCtxBox");
-        var vPred = AddNum(null, Lang.T("生成の上限", "Max output tokens"), "ocr_vlm_num_predict", 256, 65536, true, 4096, GenScope, PresetAfter, "VlmPredictBox");
+        var vCtx = AddNum(null, Lang.T("コンテキスト長", "Context length"), "ocr_vlm_num_ctx", OllamaClient.GenRange("ocr_vlm_num_ctx").Lo, OllamaClient.GenRange("ocr_vlm_num_ctx").Hi, true, 8192, GenScope, PresetAfter, "VlmCtxBox");
+        var vPred = AddNum(null, Lang.T("生成の上限", "Max output tokens"), "ocr_vlm_num_predict", OllamaClient.GenRange("ocr_vlm_num_predict").Lo, OllamaClient.GenRange("ocr_vlm_num_predict").Hi, true, 4096, GenScope, PresetAfter, "VlmPredictBox");
         vPred.Clamp = true;
-        var vTemp = AddNum(null, Lang.T("温度", "Temperature"), "ocr_vlm_temperature", 0.0, 2.0, false, 0.0, GenScope, PresetAfter, "VlmTempBox");
-        var vKeep = AddNum(null, Lang.T("モデルを置いておく時間（分）", "Keep model loaded (min)"), "ocr_vlm_keep_alive_min", 0, 1440, true, 30, GenScope, PresetAfter, "VlmKeepBox");
+        var vTemp = AddNum(null, Lang.T("温度", "Temperature"), "ocr_vlm_temperature", OllamaClient.GenRange("ocr_vlm_temperature").Lo, OllamaClient.GenRange("ocr_vlm_temperature").Hi, false, 0.0, GenScope, PresetAfter, "VlmTempBox");
+        var vKeep = AddNum(null, Lang.T("モデルを置いておく時間（分）", "Keep model loaded (min)"), "ocr_vlm_keep_alive_min", OllamaClient.GenRange("ocr_vlm_keep_alive_min").Lo, OllamaClient.GenRange("ocr_vlm_keep_alive_min").Hi, true, 30, GenScope, PresetAfter, "VlmKeepBox");
         foreach (var n in new[] { vCtx, vPred, vTemp, vKeep })
         {
             if (vlmExp.Children.Count > 0) vlmExp.Children.Add(MakeDivider());
@@ -344,6 +349,7 @@ public partial class SettingsPage
     private void FillFlow(JsonObject src)
     {
         string mode = TranslatePipeline.ThrowModeOf(src);
+        _flowMark = mode == ConfigStore.ThrowModeMark;
         bool vlm = mode == ConfigStore.ThrowModeVlmOcr
             || (mode != ConfigStore.ThrowModeBuiltinOcr && S(src["ocr_engine"]).Trim() == ConfigStore.OcrEngineVlm);
         bool pre = mode != ConfigStore.ThrowModeImage;
@@ -373,6 +379,7 @@ public partial class SettingsPage
     /// <summary>箱の選びを throw_mode・ocr_split_mode・ocr_engine へ書く</summary>
     private void CommitFlow()
     {
+        if (_flowMark) return;   // スクショモードは処理の流れを使わない。箱の選びで mark を書き換えない（修正J224）
         var scope = GenScope();
         if (scope is null) return;
         string mode = CurrentThrowMode();
@@ -411,6 +418,17 @@ public partial class SettingsPage
         {
             el.IsEnabled = ai;
             el.Opacity = ai ? 1.0 : DimOpacity;
+        }
+
+        var markVis = _flowMark ? Visibility.Collapsed : Visibility.Visible;
+        if (_markNote is not null) _markNote.Visibility = _flowMark ? Visibility.Visible : Visibility.Collapsed;
+        if (_flowStack is not null) _flowStack.Visibility = markVis;
+        if (_outSection is not null) _outSection.Visibility = markVis;
+        if (_outCard is not null) _outCard.Visibility = markVis;
+        if (_flowMark && _flowSummaryText is not null)
+        {
+            _flowSummaryText.Text = Lang.T("スクショモード", "Screenshot");
+            return;
         }
 
         if (_flowSummaryText is not null)

@@ -47,15 +47,15 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(8192, store.GetInt("ollama_num_ctx", 0));
         Assert.False(store.GetBool("clip_answer", true));
         var prompts = store.Root["prompts"]!.AsArray();
-        Assert.Equal(4, prompts.Count);
-        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表" }, prompts.OfType<JsonObject>().Select(p => p["name"]!.GetValue<string>()));
+        Assert.Equal(5, prompts.Count);
+        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表", "スクショモード" }, prompts.OfType<JsonObject>().Select(p => p["name"]!.GetValue<string>()));
         Assert.Equal("翻訳", store.GetStr("prompt_active"));
         Assert.True(store.GetBool("presets_v5", false));
         string M(string n) => prompts.OfType<JsonObject>().First(p => p["name"]!.GetValue<string>() == n)["model"]!.GetValue<string>();   // プリセットの "model"
         string T(string n) => prompts.OfType<JsonObject>().First(p => p["name"]!.GetValue<string>() == n)["text"]!.GetValue<string>();
         Assert.Equal("", M("OCR"));   // OCR プリセットは throw_mode=builtin_ocr でモデル欄は空
         Assert.Equal("glm-ocr", M("数式"));
-        Assert.Equal("PaddleOCR-VL-1.8", M("表"));   // 新しく入れた人は最初から内蔵エンジンの名前
+        Assert.Equal("PaddleOCR-VL-1.8", M("表"));   // 新しく入れた人は最初から内蔵エンジンの名前（J201）
         Assert.Equal("Text Recognition:", T("OCR"));
         Assert.Equal("Formula Recognition:", T("数式"));
         Assert.Equal("Table Recognition:", T("表"));
@@ -87,7 +87,7 @@ public sealed class ConfigStoreTests : IDisposable
              "presets_offered":["翻訳用","OCR","LaTeX","Excel"]}
             """);
         var ps = store.Root["prompts"]!.AsArray().OfType<JsonObject>().ToList();
-        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表", "自作" }, ps.Select(p => p["name"]!.GetValue<string>()));
+        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表", "自作", "スクショモード" }, ps.Select(p => p["name"]!.GetValue<string>()));   // マーキングは後から足した既定（修正J224）
         Assert.Equal("my tr", ps[0]["text"]!.GetValue<string>());   // 翻訳は名前だけ
         Assert.Equal("Text Recognition:", ps[1]["text"]!.GetValue<string>());
         Assert.Equal("glm-ocr:latest", ps[1]["model"]!.GetValue<string>());   // プリセットの "model" へ
@@ -100,7 +100,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal("mine", ps[4]["text"]!.GetValue<string>());
         Assert.Equal("表", store.GetStr("prompt_active"));
         Assert.Equal("Table Recognition:", store.GetStr("prompt"));
-        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表" },
+        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表", "スクショモード" },
             store.Root["presets_offered"]!.AsArray().Select(x => x!.GetValue<string>()));
         Assert.Contains(store.Migrations, m => m.Contains("入れ替えました"));
         Assert.True(store.GetBool("presets_v5", false));
@@ -121,7 +121,7 @@ public sealed class ConfigStoreTests : IDisposable
             {"prompts":[{"name":"翻訳用","text":"t","use_global":true},{"name":"OCR","text":"o","use_global":false}],
              "presets_offered":["翻訳用","OCR","LaTeX","Excel"]}
             """);
-        Assert.Equal(new[] { "翻訳", "OCR" },
+        Assert.Equal(new[] { "翻訳", "OCR", "スクショモード" },   // マーキングは後から足した既定なので1度は足す（修正J224）
             store.Root["prompts"]!.AsArray().Select(p => p!["name"]!.GetValue<string>()));
     }
 
@@ -231,7 +231,7 @@ public sealed class ConfigStoreTests : IDisposable
     {
         var store = LoadWith("""{"prompt":"my sentence"}""");
         var prompts = store.Root["prompts"]!.AsArray();
-        Assert.Equal(4, prompts.Count);
+        Assert.Equal(5, prompts.Count);
         var first = prompts[0]!.AsObject();
         Assert.Equal("翻訳", first["name"]!.GetValue<string>());
         Assert.Equal("my sentence", first["text"]!.GetValue<string>());
@@ -239,7 +239,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal("my sentence", store.GetStr("prompt"));
         Assert.Contains(store.Migrations, m => m.Contains("「翻訳」"));
         Assert.Contains(store.Migrations, m => m.Contains("OCR"));
-        Assert.Equal(4, store.Root["presets_offered"]!.AsArray().Count);
+        Assert.Equal(5, store.Root["presets_offered"]!.AsArray().Count);
     }
 
     [Fact]
@@ -247,10 +247,65 @@ public sealed class ConfigStoreTests : IDisposable
     {
         var store = LoadWith("""
             {"prompts":[{"name":"翻訳","text":"keep","use_global":true}],
-             "presets_v5":true,"presets_offered":["翻訳","OCR","数式","表"]}
+             "presets_v5":true,"presets_offered":["翻訳","OCR","数式","表","スクショモード"]}
             """);
         Assert.Single(store.Root["prompts"]!.AsArray());
         Assert.Empty(store.Migrations);
+    }
+
+    [Fact]
+    public void J226_前の名前マーキングのプリセットはスクショモードへ名前を直し_二つにならない()
+    {
+        var store = LoadWith("""
+            {"prompts":[{"name":"翻訳","text":"keep","use_global":true},
+                        {"name":"マーキング","text":"(mark)","use_global":false,"model":"","settings":{"throw_mode":"mark"}}],
+             "prompt_active":"マーキング",
+             "presets_v5":true,"presets_offered":["翻訳","OCR","数式","表","マーキング"]}
+            """);
+        var names = store.Root["prompts"]!.AsArray().OfType<JsonObject>().Select(p => p["name"]!.GetValue<string>()).ToArray();
+        Assert.Equal(new[] { "翻訳", "スクショモード" }, names);
+        Assert.Equal("スクショモード", store.GetStr("prompt_active"));
+        var offered = store.Root["presets_offered"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+        Assert.Contains("スクショモード", offered);
+        Assert.DoesNotContain("マーキング", offered);
+
+        // 同じ名前でも投げ方が mark でない自作は直さない（スクショモードは1度足す）
+        var own = LoadWith("""
+            {"prompts":[{"name":"マーキング","text":"mine","use_global":true}],
+             "presets_v5":true,"presets_offered":["翻訳","OCR","数式","表"]}
+            """);
+        Assert.Equal(new[] { "マーキング", "スクショモード" },
+            own.Root["prompts"]!.AsArray().OfType<JsonObject>().Select(p => p["name"]!.GetValue<string>()).ToArray());
+    }
+
+    [Fact]
+    public void J226_スクショモードは外の解答欄の設定でもいつも窓の中()
+    {
+        var store = LoadWith("""{"result_place":"outside"}""");
+        Assert.True(store.Settings.SelectPreset("スクショモード"));
+        Assert.Equal("inside", store.EffectiveResultPlace());
+        Assert.True(store.Settings.SelectPreset("翻訳"));
+    }
+
+    [Fact]
+    public void J224_前からの設定にはマーキングのプリセットが1度だけ後ろへ足され_消したら戻らない()
+    {
+        var store = LoadWith("""
+            {"prompts":[{"name":"翻訳","text":"keep","use_global":true},{"name":"自作","text":"mine","use_global":true}],
+             "presets_v5":true,"presets_offered":["翻訳","OCR","数式","表"]}
+            """);
+        var ps = store.Root["prompts"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal(new[] { "翻訳", "自作", "スクショモード" }, ps.Select(p => p["name"]!.GetValue<string>()));
+        Assert.Equal(ConfigStore.ThrowModeMark, ps[2]["settings"]!["throw_mode"]!.GetValue<string>());
+        Assert.Contains(store.Migrations, m => m.Contains("スクショモード"));
+        Assert.Contains("スクショモード", store.Root["presets_offered"]!.AsArray().Select(x => x!.GetValue<string>()));
+
+        // 消して読み直しても戻らない
+        store.Root["prompts"]!.AsArray().RemoveAt(2);
+        store.Save();
+        var again = new ConfigStore(_paths);
+        again.Load();
+        Assert.DoesNotContain(again.Root["prompts"]!.AsArray().OfType<JsonObject>(), p => p["name"]!.GetValue<string>() == "スクショモード");
     }
 
     [Fact]
@@ -263,7 +318,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Contains(store.Migrations, m => m.Contains("あらゆる言語"));
         var first = store.Root["prompts"]!.AsArray()[0]!.AsObject();
         Assert.Equal(ConfigStore.DefaultImagePrompt, first["text"]!.GetValue<string>());
-        Assert.False(first["use_global"]!.GetValue<bool>());   // グローバルの値を写して自分の設定にした
+        Assert.False(first["use_global"]!.GetValue<bool>());   // 修正J121: グローバルの値を写して自分の設定にした
     }
 
     [Fact]
@@ -553,7 +608,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.False(store.Root["builtin_ocr_layout"]!.GetValue<bool>());
     }
 
-    // ---- 前処理（VLM）の生成の値・VLM で読んでそのまま出すぶん投げ方 ----
+    // ---- 修正J122: 前処理（VLM）の生成の値・VLM で読んでそのまま出すぶん投げ方 ----
 
     [Fact]
     public void J122_前の版の設定は前処理の生成の値にAI処理の値を写して始める()

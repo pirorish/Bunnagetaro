@@ -825,6 +825,37 @@ public class BuiltinOcrTests : IDisposable
         Assert.All(blocks, b => { Assert.InRange(b.X, 0, 1); Assert.InRange(b.Y, 0, 1); });
     }
 
+    [Fact]
+    public async Task J211_区画のモデルはGPUなら文字の場所探しと同時に走り_結果は同じ形()
+    {
+        var para = await BuiltinOcr.ReadAsync(Png(Wrapped), default, null, paragraphs: true);
+        var diag = new Dictionary<string, object?>();
+        IReadOnlyList<OcrBlock>? early = null;
+        var blocks = await BuiltinOcr.ReadBlocksAsync(Png(Wrapped), default, diag, onRegions: r => early = r);
+        Assert.NotNull(early);   // 区画は今まで通り先に渡す
+        Assert.Contains("layout_model_ms", diag.Keys);       // 区画の側の記録も残る
+        Assert.Contains("builtin_ocr_det_ms", diag.Keys);
+        bool gpu = (string?)diag["layout_model_backend"] == "DirectML";
+        Assert.Equal(gpu, diag.ContainsKey("layout_parallel"));   // GPU の時だけ同時（CPU どうしは取り合うので順に）
+        Assert.Equal(string.Join("", para.Split('\n')).Replace(" ", ""), string.Join("", blocks.Select(b => b.Text)).Replace(" ", ""));   // 読んだ文は同じ
+    }
+
+    [Fact]
+    public async Task J211_裏で区画のモデルを読み込んでおけて_Unloadで外れて_次に使う時にまた読み込む()
+    {
+        Assert.True(File.Exists(LayoutModel.DefaultPath), "レイアウトのモデルがビルドの出力に無い: " + LayoutModel.DefaultPath);
+        Assert.True(BuiltinOcr.Unload(60000));
+        Assert.False(BuiltinOcr.LayoutLoaded);
+        await BuiltinOcr.WarmLayoutAsync();
+        Assert.True(BuiltinOcr.LayoutLoaded);
+        Assert.True(BuiltinOcr.Unload(60000));
+        Assert.False(BuiltinOcr.LayoutLoaded);
+        var diag = new Dictionary<string, object?>();
+        await BuiltinOcr.ReadBlocksAsync(Png(Wrapped), default, diag);
+        Assert.True(BuiltinOcr.LayoutLoaded);
+        Assert.Contains("layout_regions", diag.Keys);
+    }
+
     // ---- VLM で位置の反映（区画ごとに切り抜いて頼む） ----
 
     [Fact]

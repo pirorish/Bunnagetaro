@@ -47,14 +47,7 @@ public class ScreenshotPopupTests
     {
         OnSta(() =>
         {
-            if (Application.Current is null)
-            {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-            }
+            TestUtil.EnsureAppResources();
             string png = Path.Combine(Path.GetTempPath(), "b5_popup_" + Guid.NewGuid().ToString("N") + ".png");
             var src = System.Windows.Media.Imaging.BitmapSource.Create(400, 200, 96, 96,
                 System.Windows.Media.PixelFormats.Bgr24, null, new byte[400 * 3 * 200], 400 * 3);
@@ -107,14 +100,7 @@ public class ScreenshotPopupTests
     {
         OnSta(() =>
         {
-            if (Application.Current is null)
-            {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-            }
+            TestUtil.EnsureAppResources();
             string png = Path.Combine(Path.GetTempPath(), "b5_popup_" + Guid.NewGuid().ToString("N") + ".png");
             var src = System.Windows.Media.Imaging.BitmapSource.Create(200, 100, 96, 96,
                 System.Windows.Media.PixelFormats.Bgr24, null, new byte[200 * 3 * 100], 200 * 3);
@@ -147,14 +133,7 @@ public class ScreenshotPopupTests
     {
         OnSta(() =>
         {
-            if (Application.Current is null)
-            {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-            }
+            TestUtil.EnsureAppResources();
             string png = Path.Combine(Path.GetTempPath(), "b5_popup_" + Guid.NewGuid().ToString("N") + ".png");
             var src = System.Windows.Media.Imaging.BitmapSource.Create(200, 100, 96, 96,
                 System.Windows.Media.PixelFormats.Bgr24, null, new byte[200 * 3 * 100], 200 * 3);
@@ -229,14 +208,7 @@ public class ScreenshotPopupTests
     {
         OnSta(() =>
         {
-            if (Application.Current is null)
-            {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-            }
+            TestUtil.EnsureAppResources();
             string png = Path.Combine(Path.GetTempPath(), "b5_popup_" + Guid.NewGuid().ToString("N") + ".png");
             var src = System.Windows.Media.Imaging.BitmapSource.Create(200, 100, 96, 96,
                 System.Windows.Media.PixelFormats.Bgr24, null, new byte[200 * 3 * 100], 200 * 3);

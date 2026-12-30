@@ -250,12 +250,7 @@ public class QuickMarkerTests
     {
         OnSta(() =>
         {
-            if (Application.Current is null)
-            {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-            }
+            TestUtil.EnsureAppResources();
             string dir = Path.Combine(Path.GetTempPath(), "b5_qm_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             var paths = new Paths(Path.Combine(dir, "Bunnagetaro5"));

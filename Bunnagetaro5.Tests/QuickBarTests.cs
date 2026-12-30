@@ -594,6 +594,56 @@ public class QuickBarTests : IDisposable
     }
 
     [Fact]
+    public void J232_長い失敗だけ本体とバーに省略記号と全文を出し次の状態で消す()
+    {
+        TestUtil.OnSta(() =>
+        {
+            TestUtil.EnsureAppResources();
+            var cfg = new ConfigStore(_paths);
+            cfg.Load();
+            cfg.SetBool("quick_enabled", false);
+            var w = new MainWindow(_paths, cfg);
+            try
+            {
+                w.Show();
+                w.Session.OpenCapture(animate: false);
+                var bar = Get<ChromeBar>(w.Session, "_bar");
+                var fields = new[] { w.StatusText, Get<System.Windows.Controls.TextBlock>(bar, "_statusText") };
+                string first = new string('あ', 60);
+                string reason = first + "最後の理由";
+                void Tick() => typeof(MainWindow).GetMethod("TickStatus", F)!.Invoke(w, null);
+
+                w.Throw.ShowFailureStatus(reason);
+                Tick();
+                foreach (var field in fields)
+                {
+                    Assert.Equal("ぶん投げ失敗: " + first + "…", field.Text);
+                    var tip = Assert.IsType<System.Windows.Controls.TextBlock>(field.ToolTip);
+                    Assert.Equal("ぶん投げ失敗: " + reason, tip.Text);
+                }
+
+                w.Throw.ShowFailureStatus(first);
+                foreach (var field in fields)
+                {
+                    Assert.Equal("ぶん投げ失敗: " + first, field.Text);
+                    Assert.Null(field.ToolTip);
+                }
+
+                w.Throw.ShowFailureStatus(reason);
+                w.SetStatus("完了");
+                Tick();
+                Assert.All(fields, field => Assert.Null(field.ToolTip));
+
+                w.Throw.ShowFailureStatus(reason);
+                w.Status.EnvProblem = "モデル未導入";
+                Tick();
+                Assert.All(fields, field => Assert.Null(field.ToolTip));
+            }
+            finally { WindowMotion.Cancel(w); w.Close(); }
+        });
+    }
+
+    [Fact]
     public void J18_ステータスはバーの幅いっぱいまで出て_長い文でもバーは伸びない()
     {
         OnSta(() =>

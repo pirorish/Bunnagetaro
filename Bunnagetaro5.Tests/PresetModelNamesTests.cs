@@ -8,7 +8,7 @@ using Xunit;
 namespace Bunnagetaro5.Tests;
 
 /// <summary>
-/// 内蔵エンジンと Ollama でモデルの名前が違う物は、対の表で「代わりは…です」と知らせるだけ。
+/// J201: 内蔵エンジンと Ollama でモデルの名前が違う物は、対の表で「代わりは…です」と知らせるだけ。
 /// 切り替え・起動でプリセットは書き換えない（人が見る設定を、アプリが勝手に変えない）。
 /// 新しく入れた人の既定のプリセットだけ、最初から内蔵エンジンの名前で作る。
 /// </summary>
@@ -80,7 +80,7 @@ public class PresetModelNamesTests : IDisposable
         Assert.Contains("PaddleOCR-VL-1.8", m);
         Assert.Contains("glm-ocr", m);
         Assert.Contains(LocalCatalog.TranslateSmallName, m);
-        foreach (string name in m.Where(x => x.Length > 0)) Assert.NotNull(LocalCatalog.Find(name));   // 既定のプリセットのモデルは、どれも内蔵エンジンの一覧にある
+        foreach (string name in m.Where(x => x.Length > 0)) Assert.NotNull(LocalCatalog.Find(name));   // 既定のプリセットのモデルは、どれも内蔵エンジンの一覧にある（J202）
         Assert.DoesNotContain(ConfigStore.TablePresetModel, m);
         Assert.DoesNotContain(ConfigStore.TranslatePresetModel, m);
         string log = File.ReadAllText(p.AppLogFile);

@@ -76,21 +76,7 @@ public class SettingsPagePresetTests : IDisposable
         Dispatcher.PushFrame(frame);
     }
 
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? err = null;
-        var th = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception e) { err = e; }
-        });
-        th.SetApartmentState(ApartmentState.STA);
-        th.Start();
-        th.Join(TimeSpan.FromSeconds(60));
-        if (err is not null) throw err;
-        return result;
-    }
+    private static T OnSta<T>(Func<T> body) => TestUtil.OnSta(body, 60, throwOnTimeout: false);
 
     private SettingsPage MakePage(out ConfigStore cfg)
     {
@@ -122,7 +108,7 @@ public class SettingsPagePresetTests : IDisposable
     // ---- tests ----
 
     [Fact]
-    public void PresetComboHasNoGlobalAndSwitchSyncsPrompt()   // ［グローバル設定］は無くした
+    public void PresetComboHasNoGlobalAndSwitchSyncsPrompt()   // 修正J121: ［グローバル設定］は無くした
     {
         OnSta(() =>
         {
@@ -248,20 +234,24 @@ public class SettingsPagePresetTests : IDisposable
             var page = MakePage(out var cfg);
             string active = cfg.GetStr("prompt_active");
             var ctx = FindLogical<TextBox>(page, "CtxBox")!;
-            ctx.Text = "1024";
+            ctx.Text = "4096";
             PressEnter(ctx);
             Pump(50);
-            Assert.Equal(1024, Eff(cfg, "ollama_num_ctx"));
-            Assert.Equal(1024, Preset(cfg, active)!["settings"]!["ollama_num_ctx"]!.GetValue<int>());
+            Assert.Equal(4096, Eff(cfg, "ollama_num_ctx"));
+            Assert.Equal(4096, Preset(cfg, active)!["settings"]!["ollama_num_ctx"]!.GetValue<int>());
 
-            ctx.Text = "100";       // 範囲外（512〜131072）
+            ctx.Text = "1024";      // 範囲外（J208: 送る時と同じ 2048〜262144。前は欄だけ 512 から入れられ、送る時に黙って 2048 にしていた）
             PressEnter(ctx);
             Pump(50);
-            Assert.Equal(1024, Eff(cfg, "ollama_num_ctx"));
-            Assert.Contains("512〜131072の数値", FindLogical<SettingRow>(page, "CtxBoxRow")!.DescBox.Text);
+            Assert.Equal(4096, Eff(cfg, "ollama_num_ctx"));
+            Assert.Contains("2048〜262144の数値", FindLogical<SettingRow>(page, "CtxBoxRow")!.DescBox.Text);
+            // 欄の範囲と送る時の範囲は同じ表から（ocr_vlm_* も同じ）
+            Assert.Equal((2048.0, 262144.0), OllamaClient.GenRange("ollama_num_ctx"));
+            Assert.Equal(OllamaClient.GenRange("ollama_num_ctx"), OllamaClient.GenRange("ocr_vlm_num_ctx"));
+            Assert.Equal((-1.0, 1440.0), OllamaClient.GenRange("ollama_keep_alive_min"));
 
             page.FlushPendingSave();
-            Assert.Contains("\"ollama_num_ctx\":1024", File.ReadAllText(_paths.ConfigJson, System.Text.Encoding.UTF8).Replace(" ", ""));
+            Assert.Contains("\"ollama_num_ctx\":4096", File.ReadAllText(_paths.ConfigJson, System.Text.Encoding.UTF8).Replace(" ", ""));
             return true;
         });
     }
@@ -475,7 +465,7 @@ public class SettingsPagePresetTests : IDisposable
             Assert.False(sizeCb.IsEnabled);
             Assert.False(aiUse.IsEnabled);
             Assert.True(preUse.IsEnabled);
-            Assert.Null(FindLogical<FrameworkElement>(page, "PreNote"));   // 前処理を使わない時の説明の行は出さない
+            Assert.Null(FindLogical<FrameworkElement>(page, "PreNote"));   // 修正J125: 前処理を使わない時の説明の行は出さない
 
             // 2 しない のまま 3 しない を入れられても、2 を「する」に戻して選べない組み合わせにしない
             aiUse.IsChecked = false;
@@ -686,7 +676,7 @@ public class SettingsPagePresetTests : IDisposable
 
             var instr = FindLogical<TextBox>(page, "PresetTextBox")!;
 
-            // 前は［グローバル設定］を選ぶと無効になった。今は欄を無効にして同じ見た目を確かめる
+            // 修正J121: 前は［グローバル設定］を選ぶと無効になった。今は欄を無効にして同じ見た目を確かめる
             instr.IsEnabled = false;
             Pump(30);
 
@@ -801,6 +791,45 @@ public class SettingsPagePresetTests : IDisposable
             Click(FindLogical<Button>(page, "LayoutReset")!);
             Assert.True(chk.IsChecked);
             Assert.True(cfg.Settings.LayoutDropInside);
+            return true;
+        });
+    }
+
+    [Fact]
+    public void J224_マーキングを選ぶと処理の流れの代わりに説明が出て_投げ方markは書き換わらない()
+    {
+        OnSta(() =>
+        {
+            var page = MakePage(out var cfg);
+            var note = FindLogical<FrameworkElement>(page, "MarkNoteCard")!;
+            var flowBody = FindLogical<FrameworkElement>(page, "FlowLayoutBody")!;
+            Assert.Equal(Visibility.Collapsed, note.Visibility);
+
+            var cb = FindLogical<ComboBox>(page, "PresetCombo")!;
+            cb.SelectedItem = "スクショモード";
+            Pump(50);
+            Assert.Equal(Visibility.Visible, note.Visibility);
+            Assert.False(flowBody.IsVisible);
+            Assert.Equal("スクショモード", FindLogical<TextBlock>(page, "FlowSummaryText")!.Text);
+            Assert.Equal(ConfigStore.ThrowModeMark, Preset(cfg, "スクショモード")!["settings"]!["throw_mode"]!.GetValue<string>());
+
+            // ほかへ移って戻っても mark のまま。ほかのプリセットは処理の流れが出る
+            cb.SelectedItem = "翻訳";
+            Pump(50);
+            Assert.Equal(Visibility.Collapsed, note.Visibility);
+            cb.SelectedItem = "スクショモード";
+            Pump(50);
+            Assert.Equal(ConfigStore.ThrowModeMark, Preset(cfg, "スクショモード")!["settings"]!["throw_mode"]!.GetValue<string>());
+            Assert.Equal(ConfigStore.ThrowModeMark, TranslatePipeline.ThrowModeOf(cfg.EffectiveConfig()));
+
+            // 修正J225: 画像の自動コピーは説明の欄に全体で1つ・既定 OFF
+            var auto = FindLogical<CheckBox>(page, "MarkAutoCopyChk")!;
+            Assert.False(auto.IsChecked);
+            Assert.False(cfg.Settings.MarkAutoCopy);
+            auto.IsChecked = true;
+            Assert.True(cfg.Settings.MarkAutoCopy);
+            Assert.True(cfg.Root["mark_auto_copy"]!.GetValue<bool>());
+            Assert.False(Preset(cfg, "スクショモード")!["settings"]!.AsObject().ContainsKey("mark_auto_copy"));   // プリセットの専用設定にしない
             return true;
         });
     }

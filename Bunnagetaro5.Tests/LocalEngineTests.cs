@@ -14,7 +14,7 @@ using Xunit;
 namespace Bunnagetaro5.Tests;
 
 /// <summary>
-/// 持ち運び版の内蔵エンジン。本物の llama-server もモデルも使わない。
+/// 持ち運び版の内蔵エンジン（J192）。本物の llama-server もモデルも使わない。
 /// 偽の llama-server（自分で立てた小さな HTTP: /health と /v1/chat/completions）と、
 /// 偽の子プロセス（何もせず待つだけの PowerShell）で、立ち上げ・止め・話しかけを確かめる。
 /// </summary>
@@ -49,6 +49,12 @@ public class LocalEngineTests : IDisposable
     {
         string d = Path.Combine(_models, name);
         Directory.CreateDirectory(d);
+        // 一覧（LocalCatalog）にあるモデルは、一覧どおりのファイルを全部置く（J207: そろっていないと「入っていない」）
+        if (LocalCatalog.All.FirstOrDefault(e => e.Name == name) is { } entry)
+        {
+            foreach (var f in entry.Files) File.WriteAllText(Path.Combine(d, f), "x");
+            return;
+        }
         File.WriteAllText(Path.Combine(d, name + "-Q8_0.gguf"), "x");
         if (mmproj) File.WriteAllText(Path.Combine(d, "mmproj-" + name + ".gguf"), "x");
     }
@@ -167,8 +173,8 @@ public class LocalEngineTests : IDisposable
     {
         Assert.Equal("hf.co_PaddlePaddle_PaddleOCR-VL-1.8", LocalModels.DirNameOf("hf.co/PaddlePaddle/PaddleOCR-VL-1.8"));
         var f = LocalModels.Resolve(_models, "glm-ocr")!;
-        Assert.EndsWith("glm-ocr-Q8_0.gguf", f.Model);
-        Assert.EndsWith("mmproj-glm-ocr.gguf", f.Mmproj);
+        Assert.EndsWith("GLM-OCR-Q8_0.gguf", f.Model);
+        Assert.EndsWith("mmproj-GLM-OCR-Q8_0.gguf", f.Mmproj);
         Assert.Null(LocalModels.Resolve(_models, "text-only")!.Mmproj);
         Assert.Null(LocalModels.Resolve(_models, "nothing"));
         // 途中まで落とした .part は数えない
@@ -231,6 +237,111 @@ public class LocalEngineTests : IDisposable
         int pid2 = e.ProcessId;
         e.Dispose();
         Assert.True(WaitDead(pid2));
+    }
+
+    [Fact]
+    public async Task J213_使うエンジンは1か所で決まり_内蔵を有効にすると内蔵_やめるとOllama()
+    {
+        LocalEngine.Disable();
+        Assert.Same(OllamaEngine.Instance, LlmEngines.Current);
+        Assert.False(LlmEngines.Current.IsBuiltin);
+        var e = NewEngine();
+        LocalEngine.Enable(e);
+        Assert.Same(e, LlmEngines.Current);
+        Assert.True(LlmEngines.Current.IsBuiltin);
+        // 入口（OllamaClient）からも内蔵へ行く: 入っている一覧・絵を読めるか・一覧と比べる名前
+        var info = await OllamaClient.GetTagInfoAsync("http://127.0.0.1:1");
+        Assert.Contains("glm-ocr", info.Keys);
+        Assert.True(await OllamaClient.ModelHasVisionAsync(new JsonObject(), "glm-ocr"));
+        Assert.False(await OllamaClient.ModelHasVisionAsync(new JsonObject(), "text-only"));
+        Assert.True(LlmEngines.Current.OnThisPc(new JsonObject { ["base_url"] = "http://192.168.0.9:11434" }));   // 内蔵はいつもこの PC
+        LocalEngine.Disable();
+        Assert.Same(OllamaEngine.Instance, LlmEngines.Current);
+        Assert.False(LlmEngines.Current.OnThisPc(new JsonObject { ["base_url"] = "http://192.168.0.9:11434" }));
+        Assert.True(LlmEngines.Current.OnThisPc(new JsonObject { ["base_url"] = "http://localhost:11434" }));
+    }
+
+    [Fact]
+    public async Task J213_入口から温めると内蔵エンジンが立ち上がり_降ろしは載せているモデルの時だけ止める()
+    {
+        var e = NewEngine();
+        LocalEngine.Enable(e);
+        var cfg = new JsonObject();
+        await OllamaClient.WarmModelAsync(cfg, "glm-ocr");
+        Assert.Equal("glm-ocr", e.RunningModel);
+        int pid = e.ProcessId;
+        await OllamaClient.UnloadModelAsync(cfg, "other");
+        Assert.True(Alive(pid));
+        // 前のモデルを渡して別のモデルを温めると、前のは止めて新しい方で立ち上げる
+        await OllamaClient.WarmModelAsync(cfg, "other", prevModel: "glm-ocr");
+        Assert.Equal("other", e.RunningModel);
+        Assert.True(WaitDead(pid));
+        await OllamaClient.UnloadModelAsync(cfg, "other");
+        Assert.Equal(0, e.ProcessId);
+    }
+
+    [Fact]
+    public async Task J213_Disposeは錠を返すので_後から呼んだ降ろしが止まったままにならない()
+    {
+        var e = NewEngine();
+        await e.EnsureAsync("glm-ocr", 4096);
+        e.Dispose();
+        var t = Task.Run(() => e.StopIfModel("glm-ocr"));
+        Assert.True(t.Wait(TimeSpan.FromSeconds(5)), "Dispose の後の StopIfModel が錠を待ったまま止まった");
+        Assert.Equal(0, e.ProcessId);
+    }
+
+    private static JsonObject KeepCfg(string model, int keepMin)
+    {
+        var o = Cfg(model);
+        o["ollama_keep_alive_min"] = keepMin;
+        return o;
+    }
+
+    [Fact]
+    public async Task J214_置いておく時間が過ぎると降ろし_答えを流した後も同じ()
+    {
+        var e = NewEngine();
+        e.KeepAliveMinute = TimeSpan.FromMilliseconds(100);   // 「1分」を 0.1 秒にして確かめる
+        await e.LoadAsync(KeepCfg("glm-ocr", 2), "glm-ocr", CancellationToken.None);
+        int pid = e.ProcessId;
+        Assert.True(Alive(pid));
+        Assert.True(WaitDead(pid));            // 2「分」使われなかったので降ろした
+        Assert.Equal("", e.RunningModel);
+        // 答えを流した後も、そこから数える
+        _fake.Chat = c => FakeLlama.Sse(c, "{\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":\"stop\"}]}", "[DONE]");
+        var cfg = KeepCfg("glm-ocr", 2);
+        await e.StreamChatAsync(new ChatRequest(cfg, Msgs(), new JsonObject(), null, null, null, 0, new Dictionary<string, object?>(), null), CancellationToken.None);
+        int pid2 = e.ProcessId;
+        Assert.NotEqual(0, pid2);
+        Assert.True(WaitDead(pid2));
+    }
+
+    [Fact]
+    public async Task J214_置いておく時間がマイナス1ならずっと置いておき_0ならすぐ降ろす()
+    {
+        var e = NewEngine();
+        e.KeepAliveMinute = TimeSpan.FromMilliseconds(50);
+        await e.LoadAsync(KeepCfg("glm-ocr", -1), "glm-ocr", CancellationToken.None);
+        int pid = e.ProcessId;
+        await Task.Delay(600);
+        Assert.True(Alive(pid));               // -1 はずっと
+        Assert.Equal("glm-ocr", e.RunningModel);
+        await e.LoadAsync(KeepCfg("glm-ocr", 0), "glm-ocr", CancellationToken.None);
+        Assert.True(WaitDead(pid));            // 0 はすぐ降ろす（同じモデルなので立ち上げ直さず、同じ子が終わる）
+    }
+
+    [Fact]
+    public async Task J214_待っている間にまた使うと_降ろす予約はやめて数え直す()
+    {
+        var e = NewEngine();
+        e.KeepAliveMinute = TimeSpan.FromMilliseconds(400);
+        await e.LoadAsync(KeepCfg("glm-ocr", 1), "glm-ocr", CancellationToken.None);   // 0.4 秒後に降ろす予約
+        int pid = e.ProcessId;
+        await e.LoadAsync(KeepCfg("glm-ocr", -1), "glm-ocr", CancellationToken.None);  // また使った（今度は -1＝ずっと）
+        await Task.Delay(1000);
+        Assert.True(Alive(pid));               // 前の予約では降ろさない
+        Assert.Equal(pid, e.ProcessId);
     }
 
     [Fact]
@@ -419,7 +530,7 @@ public class LocalEngineTests : IDisposable
         var normal = new Paths(Path.Combine(_temp, "d1"), exe);
         var cfgN = new ConfigStore(normal);
         cfgN.Load();
-        Assert.True(LocalEngine.WantedFor(normal, cfgN));   // 新しく入れた（設定ファイル無し）ふつうの版は local
+        Assert.True(LocalEngine.WantedFor(normal, cfgN));   // 新しく入れた（設定ファイル無し）ふつうの版は local（J199）
         cfgN.SetStr("engine", "ollama");
         Assert.False(LocalEngine.WantedFor(normal, cfgN));
 

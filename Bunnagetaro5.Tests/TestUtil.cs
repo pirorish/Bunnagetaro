@@ -24,6 +24,15 @@ internal static class TestUtil
         if (err is not null) throw err;
     }
 
+    /// <summary>新しい STA スレッドで body を流し、その値を返す（OnSta の値を返す形。J219: テストのファイルごとのコピーをここへまとめた）。
+    /// timeoutSeconds 待っても終わらない時、throwOnTimeout なら TimeoutException、そうでなければ既定値を返す</summary>
+    internal static T OnSta<T>(Func<T> body, int timeoutSeconds = 60, bool throwOnTimeout = true)
+    {
+        T result = default!;
+        OnSta(() => { result = body(); }, timeoutSeconds, throwOnTimeout);
+        return result;
+    }
+
     /// <summary>ms ミリ秒のあいだ、画面の仕事（メッセージ）を流しながら待つ</summary>
     internal static void Pump(int ms)
     {

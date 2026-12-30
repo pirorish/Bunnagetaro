@@ -50,7 +50,7 @@ public sealed class LogCardVm : INotifyPropertyChanged
     public bool IsFailed => !PendingNow && IsFailedNow;
     public string Body => PendingNow ? Lang.T("ぶん投げ中…", "Throwing…") : LogStore.GetStr(Entry, "text") ?? "";
 
-    /// <summary>区画（位置の反映）で読んだ答えか（1行＝1区画。診断に区画の数が残っている）</summary>
+    /// <summary>区画（位置の反映）で読んだ答えか（1行＝1区画。診断に区画の数が残っている。修正J188）</summary>
     public bool IsLayout => Entry["diag"] is JsonObject d && (PositiveNum(d["vlm_layout_regions"]) || PositiveNum(d["layout_blocks"]));
 
     private static bool PositiveNum(JsonNode? n) =>
@@ -70,6 +70,9 @@ public sealed class LogCardVm : INotifyPropertyChanged
     private bool _isExpanded;
     /// <summary>「▼ 続きを表示」で開いているか（カードが使い回されても、その答えの開き具合を覚えておく）</summary>
     public bool IsExpanded { get => _isExpanded; set { if (_isExpanded == value) return; _isExpanded = value; Raise(nameof(IsExpanded)); } }
+
+    /// <summary>サムネイルを読み始めたか（見える所に出た時に1回だけ読む。J216）</summary>
+    internal bool ThumbStarted;
 
     public void SetThumb(ImageSource? src, string text)
     {
@@ -277,8 +280,10 @@ public partial class LogPage : UserControl
         _items.Clear();
         _displayedIds.Clear();
         var snap = _store.Snapshot();                       // 新しい→古い
+        // サムネイルはここでは読まない。カードが見える所に出た時に読む（ThumbHost_Shown。J216。
+        // 前は立ち上げの時に履歴の全部（最大200件）の画像を一斉に読んでいた）
         foreach (JsonObject e in Enumerable.Reverse(snap.Take(LogRenderCap)))
-            AddCardVm(e, startThumb: true);
+            AddCardVm(e, startThumb: false);
         EmptyText.Visibility = _displayedIds.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -337,6 +342,18 @@ public partial class LogPage : UserControl
         vm.RefreshAfterFinish();
     }
 
+    /// <summary>条目の画像を差し替えた（スクショモード。修正J226）。サムネイルを読み直す</summary>
+    public void ReloadThumb(JsonObject entry)
+    {
+        string id = LogStore.GetStr(entry, "id") ?? "";
+        LogCardVm? vm = _items.OfType<LogCardVm>().FirstOrDefault(c => c.Id == id);
+        if (vm is null) { AppendLiveCard(entry); return; }
+        string? file = _store.ImagePath(entry);
+        vm.ImageFile = file;
+        vm.HasImageFile = file is not null;
+        StartThumbLoad(vm, file);
+    }
+
     private bool DropOldest()
     {
         LogCardVm? oldest = _items.OfType<LogCardVm>().FirstOrDefault(); // 先頭 = 最古
@@ -354,18 +371,35 @@ public partial class LogPage : UserControl
 
     // ---- サムネイル: DecodePixelWidth=180 でバックグラウンド読み込み ----
 
+    /// <summary>カード（サムネイルの枠）が見える所に出た・別のカードに使い回された。まだ読んでいなければ読む（J216）</summary>
+    private void ThumbHost_Loaded(object sender, RoutedEventArgs e) => ThumbHost_Shown(sender);
+
+    private void ThumbHost_Shown(object sender)
+    {
+        if (sender is FrameworkElement { DataContext: LogCardVm vm } && !vm.ThumbStarted)
+            StartThumbLoad(vm, vm.ImageFile);
+    }
+
+    private void ThumbHost_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e) => ThumbHost_Shown(sender);
+
+    /// <summary>サムネイルを同時に読む数（一度にたくさん見えても、画像の読み込みで PC を詰まらせない）</summary>
+    private static readonly SemaphoreSlim ThumbGate = new(2, 2);
+
     private void StartThumbLoad(LogCardVm vm, string? file)
     {
+        vm.ThumbStarted = true;
         if (file is null) { vm.SetThumb(null, Lang.T("画像\nなし", "No\nimage")); return; }
         vm.SetThumb(null, Lang.T("画像\n読み込み中…", "Loading\nimage…"));
-        Task.Run(() =>
+        Task.Run(async () =>
         {
+            await ThumbGate.WaitAsync();
             try
             {
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.DecodePixelWidth = ThumbW;
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;   // 差し替えた画像（スクショモード）を古いまま出さない
                 bmp.UriSource = new Uri(file);
                 bmp.EndInit();
                 bmp.Freeze();   // UIスレッドへ渡す前に凍結
@@ -376,6 +410,7 @@ public partial class LogPage : UserControl
                 AppLog.Error("log image load failed: " + file, ex);
                 vm.SetThumb(null, Lang.T("画像\n読めず", "Image\nunreadable"));
             }
+            finally { ThumbGate.Release(); }
         });
     }
 

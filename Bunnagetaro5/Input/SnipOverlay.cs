@@ -6,6 +6,8 @@ using Bunnagetaro5.Services;
 
 namespace Bunnagetaro5.Input;
 
+internal enum SnipCancelKind { Other, User, Timeout, Silent }
+
 /// <summary>
 /// 画面を少し暗くして範囲ドラッグのための覆い。全モニタ（仮想デスクトップ）いっぱいに出す。
 /// 置き場所は物理px（仮想デスクトップ矩形）。撮影には必ず写らない（WDA_EXCLUDEFROMCAPTURE。
@@ -94,7 +96,7 @@ internal sealed class SnipOverlay
     /// <summary>左ボタンを離した（物理px）</summary>
     internal Action<int, int>? Released { get; set; }
     /// <summary>取り消された（理由つき）</summary>
-    internal Action<string>? Cancelled { get; set; }
+    internal Action<string, SnipCancelKind>? Cancelled { get; set; }
 
     /// <summary>四角を描き始めた（押した後。ここから先は窓の出し入れで外れても取り消さない）</summary>
     internal bool Dragging { get => _down; set => _down = value; }
@@ -103,7 +105,7 @@ internal sealed class SnipOverlay
     {
         _allowCapture = allowCapture;
         _timeout = new DispatcherTimer(DispatcherPriority.Normal) { Interval = timeout };
-        _timeout.Tick += (_, _) => Cancel(Lang.T("時間切れ", "timed out"));
+        _timeout.Tick += (_, _) => Cancel(Lang.T("時間切れ", "timed out"), SnipCancelKind.Timeout);
     }
 
     /// <summary>覆いを出す。窓を作り、暗い膜の絵を貼ってから見せる（見えた時にはもう絵がある）。
@@ -270,6 +272,15 @@ internal sealed class SnipOverlay
 
     // ---------------- 閉じる・取り消す ----------------
 
+    /// <summary>撮影に写らない設定にする（J223: 離した後、本物の窓が出るまで覆いを残すので、その間に撮っても写らないように。
+    /// 配信・録画に映す設定でも、離した後の一瞬だけは映らない）。UI スレッドから呼ぶ</summary>
+    internal void ExcludeFromCapture()
+    {
+        if (_finished || _hwnd == IntPtr.Zero) return;
+        try { Native.ApplyCaptureAffinity(_hwnd, false); }
+        catch (Exception ex) { AppLog.Error("SnipOverlay: ExcludeFromCapture", ex); }
+    }
+
     /// <summary>覆いを閉じる（通知は出さない）。2回目以降は何もしない。UI スレッドから呼ぶ</summary>
     internal void Finish()
     {
@@ -295,16 +306,16 @@ internal sealed class SnipOverlay
         catch (Exception ex) { AppLog.Error("SnipOverlay: Closed", ex); }
     }
 
-    private void Cancel(string reason)
+    private void Cancel(string reason, SnipCancelKind kind = SnipCancelKind.Other)
     {
         if (_finished) return;
         var cb = Cancelled;
         Finish();
-        cb?.Invoke(reason);
+        cb?.Invoke(reason, kind);
     }
 
-    /// <summary>Esc と同じ取り消し（テスト用）</summary>
-    internal void CancelFromKey() => Cancel("Esc");
+    /// <summary>Esc で取り消す（テストでも呼ぶ）</summary>
+    internal void CancelFromKey() => Cancel("Esc", SnipCancelKind.User);
 
     // ---------------- 窓のメッセージ（UI スレッド） ----------------
 
@@ -332,13 +343,13 @@ internal sealed class SnipOverlay
                 return IntPtr.Zero;
             }
             case WM_RBUTTONDOWN:
-                Cancel(Lang.T("右クリック", "right click"));
+                Cancel(Lang.T("右クリック", "right click"), SnipCancelKind.User);
                 return IntPtr.Zero;
             case WM_RBUTTONUP:
                 return IntPtr.Zero;   // 右クリックのメニュー（WM_CONTEXTMENU）を出さない
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
-                if ((int)wp == VK_ESCAPE) { Cancel("Esc"); return IntPtr.Zero; }
+                if ((int)wp == VK_ESCAPE) { CancelFromKey(); return IntPtr.Zero; }
                 break;
             case WM_ACTIVATE:
                 // 押した後は窓の出し入れで外れるので見ない
@@ -349,7 +360,7 @@ internal sealed class SnipOverlay
                 }
                 break;   // アクティブになった時は DefWindowProc がキーボードの入力先にする
             case WM_CLOSE:
-                Cancel(Lang.T("閉じた", "closed"));   // Alt+F4 など
+                Cancel(Lang.T("閉じた", "closed"), SnipCancelKind.User);   // Alt+F4 など
                 return IntPtr.Zero;
             case WM_ERASEBKGND:
                 return new IntPtr(1);   // 中身は UpdateLayeredWindow の絵だけ。何も塗らない

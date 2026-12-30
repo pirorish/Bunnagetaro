@@ -14,7 +14,7 @@
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- 版の正本はここ1か所（AppVersion が読む。窓の題名・バージョン情報に出る。README は手で合わせる） -->
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
     <!-- 配る exe の名前は Bunnagetaro.exe。
          名前空間・設定フォルダ（%APPDATA%\Bunnagetaro5）・Mutex 名は変えない。
          アセンブリ名が変わるので pack URI は "/Bunnagetaro;component/..." -->
@@ -167,7 +167,10 @@
   </Target>
   <Target Name="AddEngineFiles" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="FetchLlamaEngine">
     <ItemGroup>
-      <LlamaFile Include="$(LlamaCacheDir)bin\**\*" />
+      <!-- 使うのは llama-server だけ。ほかの道具（コマンドライン用の exe とその -impl.dll。約16MB）は入れない（J218）。
+           llama-server が読む DLL（llama・ggml・ggml-cpu-*・ggml-vulkan・mtmd・llama-common・libomp）と OpenMP の文書は残す -->
+      <LlamaFile Include="$(LlamaCacheDir)bin\**\*" Exclude="$(LlamaCacheDir)bin\*.exe;$(LlamaCacheDir)bin\*-impl.dll" />
+      <LlamaFile Include="$(LlamaCacheDir)bin\llama-server.exe;$(LlamaCacheDir)bin\llama-server-impl.dll" />
       <ResolvedFileToPublish Include="@(LlamaFile)" RelativePath="Engine\llama\%(RecursiveDir)%(Filename)%(Extension)"
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     </ItemGroup>

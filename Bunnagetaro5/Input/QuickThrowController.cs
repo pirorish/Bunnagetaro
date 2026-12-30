@@ -93,6 +93,7 @@ internal sealed class QuickThrowController : IBindingHost
     {
         _cfg.Settings.PropertyChanged -= OnSettingsPropertyChanged;
         SnipCancel(Lang.T("終了", "quit"));
+        FinishClosingSnip();   // 離した後に窓を待っていた覆いも残さない
         SetFollow(false);
         _quickTimer?.Stop();
         try { _marker?.Dispose(); } catch { }
@@ -553,6 +554,7 @@ internal sealed class QuickThrowController : IBindingHost
     internal bool SnipStart()
     {
         if (_snipActive || _quickFollow || _quickKdown || _ops.QuickHidden) return false;
+        FinishClosingSnip();   // 前の回の覆いがまだ窓を待っていたら閉じてから（覆いは同時に1枚だけ）
         _snipActive = true;
         _snipDragging = false;
         try
@@ -560,7 +562,7 @@ internal sealed class QuickThrowController : IBindingHost
             var o = new SnipOverlay(SnipTimeout, _cfg.Settings.AllowCaptureOverlay);
             o.Began = SnipBegin;
             o.Released = SnipRelease;
-            o.Cancelled = r => SnipCancel(r);
+            o.Cancelled = SnipCancel;
             _snip = o;
             o.Run();
             AppLog.Info(Lang.T("snip: 開始", "snip: started"));
@@ -569,7 +571,7 @@ internal sealed class QuickThrowController : IBindingHost
         catch (Exception e)
         {
             AppLog.Error("snip start failed", e);
-            SnipCancel(Lang.T("開始に失敗", "failed to start"));
+            SnipCancel(Lang.T("開始に失敗", "failed to start"), SnipCancelKind.Other);
             return false;
         }
     }
@@ -583,35 +585,62 @@ internal sealed class QuickThrowController : IBindingHost
         _snip?.BeginSelection(x, y, _quickGeo.W, _quickGeo.H, CaptureBorder.Px);   // 四角の中は暗くしない（ダミー枠と同じ計算）
         _quickKdown = false;
         BeginAt(x, y, marker: false);   // 枠は覆いが描く
-        if (!_quickFollow) SnipCancel(Lang.T("四角を描き始められない", "could not start drawing the rectangle"));
+        if (!_quickFollow) SnipCancel(Lang.T("四角を描き始められない", "could not start drawing the rectangle"), SnipCancelKind.Other);
     }
 
-    /// <summary>覆いの上で左ボタンを離した（物理px）。覆いを閉じ、画面の書き換えを待ってから確定する</summary>
+    /// <summary>覆いの上で左ボタンを離した（物理px）。先に窓を新しい四角へ置いて確定し、覆いは窓が画面に出てから閉じる
+    /// （J223: 覆いを先に閉じると、覆いが描いていた四角が消えてから窓が出るまで何も無い間ができた。クイックのダミー枠と同じ順）</summary>
     internal void SnipRelease(int x1, int y1)
     {
         if (!_snipActive || !_snipDragging || _quickDownPt is not { } d) return;
         var o = _snip;
         _snip = null;
+        bool closeLater = false;
         try
         {
-            o?.Finish();
-            try { Native.DwmFlush(); } catch { }
+            o?.ExcludeFromCapture();   // 窓が出るまで残すので、その間に撮っても覆いが写らないように
             AppLog.Info(Lang.T($"snip: 離した {d.X},{d.Y} -> {x1},{y1}", $"snip: released {d.X},{d.Y} -> {x1},{y1}"));
-            Release(new QuickInputWatcher.RectResult(d.X, d.Y, x1, y1));
+            ReleaseCore(new QuickInputWatcher.RectResult(d.X, d.Y, x1, y1), fromSnip: true);
+            if (o is not null)
+            {
+                _closingSnip = o;
+                closeLater = true;
+                // 本物の窓が出た時（出す途中でなければ今すぐ）に閉じる。描けなくても最長 QuickReveal.RevealMaxMs で呼ばれる
+                _ops.AfterQuickShown(() =>
+                {
+                    o.Finish();
+                    if (ReferenceEquals(_closingSnip, o)) _closingSnip = null;
+                });
+            }
         }
         catch (Exception e)
         {
             AppLog.Error("snip release failed", e);
-            _setStatus(Lang.T("クイック失敗（ログ参照）", "Quick throw failed (see log)"));
+            _setStatus(Lang.T("範囲ドラッグ失敗（ログ参照）", "Range drag failed (see log)"));
         }
         finally
         {
             _snipActive = _snipDragging = false;
+            if (!closeLater) o?.Finish();
         }
     }
 
+    /// <summary>離した後、窓が出るのを待って閉じる途中の覆い（次の範囲ドラッグを始める時は待たずに閉じる）</summary>
+    private SnipOverlay? _closingSnip;
+
+    /// <summary>窓が出るのを待っている覆いを今すぐ閉じる</summary>
+    private void FinishClosingSnip()
+    {
+        var c = _closingSnip;
+        _closingSnip = null;
+        c?.Finish();
+    }
+
+    /// <summary>終了・トレイの二重押しでは状態欄を変えない</summary>
+    internal void SnipCancel(string reason) => SnipCancel(reason, SnipCancelKind.Silent);
+
     /// <summary>取り消す。覆いを閉じ、四角を描き始めていたら窓を元へ戻す</summary>
-    internal void SnipCancel(string reason)
+    private void SnipCancel(string reason, SnipCancelKind kind)
     {
         if (!_snipActive) return;
         bool dragging = _snipDragging;
@@ -629,6 +658,14 @@ internal sealed class QuickThrowController : IBindingHost
             _quickDownPt = null;
             _quickPreRect = null;
         }
+        if (kind == SnipCancelKind.Silent) return;
+        _setStatus(kind switch
+        {
+            SnipCancelKind.Timeout => Lang.T($"範囲ドラッグ: {SnipTimeout.TotalSeconds}秒たったので取り消しました",
+                                              $"Range drag: cancelled after {SnipTimeout.TotalSeconds} s"),
+            SnipCancelKind.User => Lang.T("範囲ドラッグを取り消しました", "Range drag cancelled"),
+            _ => Lang.T($"範囲ドラッグを取り消しました（{reason}）", $"Range drag cancelled ({reason})")
+        });
     }
 
     private void Begin(QuickInputWatcher.DragStart drag)
@@ -676,7 +713,8 @@ internal sealed class QuickThrowController : IBindingHost
         {
             // 窓が未開でも使えるのがこの機能の肝。開いた窓は同じtick内で消すので
             // 跳滅は見えない
-            _setStatus(Lang.T("クイック失敗（ログ参照）", "Quick throw failed (see log)"));
+            // 範囲ドラッグは SnipBegin が取り消しの理由を出す
+            if (!_snipDragging) _setStatus(Lang.T("クイック失敗（ログ参照）", "Quick throw failed (see log)"));
             StopMarker();
             SetFollow(false);
             return;
@@ -721,10 +759,12 @@ internal sealed class QuickThrowController : IBindingHost
         }
     }
 
+    private void Release(QuickInputWatcher.RectResult rel) => ReleaseCore(rel, fromSnip: false);
+
     /// <summary>四角を離した瞬間: 窓をその矩形へ確定させて翻訳を積む。rel は
     /// (x0,y0,x1,y1) 物理px。w,hが quick_min_w/h 未満なら追跡を取りやめ、押す前へ
     /// 戻すだけ（誤爆防止で翻訳は積まない）</summary>
-    private void Release(QuickInputWatcher.RectResult rel)
+    private void ReleaseCore(QuickInputWatcher.RectResult rel, bool fromSnip)
     {
         _quickFollow = false;   // ダミー枠は本物の窓を出してから消す（空白を作らない）
         _quickKdown = false;
@@ -732,14 +772,15 @@ internal sealed class QuickThrowController : IBindingHost
         _quickEngaged = false;
         var (l, t, w, h) = Geom.NormRect(rel.X0, rel.Y0, rel.X1, rel.Y1);
         var (minW, minH) = _quickGeo;
+        string name = fromSnip ? Lang.T("範囲ドラッグ", "Range drag") : Lang.T("クイックぶん投げ", "Quick throw");
         if (w < minW || h < minH)
         {
             // 消した窓（追随していた場合は動かした窓）を必ず前へ戻して見せる
             CancelRestore();
             _quickPreRect = null;
-            _setStatus(Lang.T($"クイックぶん投げ: 四角が小さいので取り消しました（{minW}x{minH} px 以上。" +
+            _setStatus(Lang.T($"{name}: 四角が小さいので取り消しました（{minW}x{minH} px 以上。" +
                       "窓は元の位置・サイズへ戻しています）",
-                      $"Quick throw: cancelled because the rectangle is too small (at least {minW}x{minH} px). " +
+                      $"{name}: cancelled because the rectangle is too small (at least {minW}x{minH} px). " +
                       "Restored the window's position and size"));
             return;
         }
@@ -747,7 +788,8 @@ internal sealed class QuickThrowController : IBindingHost
         if (cap is null)
         {
             // 押してすぐ離して追跡が始まらなかった場合も、この経路で窓を開いて寄せる
-            _setStatus(Lang.T("クイック失敗（ログ参照）", "Quick throw failed (see log)"));
+            _setStatus(fromSnip ? Lang.T("範囲ドラッグ失敗（ログ参照）", "Range drag failed (see log)")
+                                : Lang.T("クイック失敗（ログ参照）", "Quick throw failed (see log)"));
             StopMarker();
             return;
         }
@@ -797,8 +839,8 @@ internal sealed class QuickThrowController : IBindingHost
         bool busyBefore = _ops.ThrowBusy;
         _ops.ThrowManual();   // クイックも manual 源
         if (busyBefore)
-            _setStatus(Lang.T($"クイックぶん投げ: 領域 ({l},{t}) {w}x{h} へ移動（ぶん投げ中のため実行は「ぶん投げる」ボタンで）", $"Quick throw: moved to area ({l},{t}) {w}x{h} (already running, so click \"Throw\" to run)"));
+            _setStatus(Lang.T($"{name}: 領域 ({l},{t}) {w}x{h} へ移動（ぶん投げ中のため実行は「ぶん投げる」ボタンで）", $"{name}: moved to area ({l},{t}) {w}x{h} (already running, so click \"Throw\" to run)"));
         else
-            _setStatus(Lang.T($"クイックぶん投げ: 領域 ({l},{t}) {w}x{h} をぶん投げ開始", $"Quick throw: throwing area ({l},{t}) {w}x{h}"));
+            _setStatus(Lang.T($"{name}: 領域 ({l},{t}) {w}x{h} をぶん投げ開始", $"{name}: throwing area ({l},{t}) {w}x{h}"));
     }
 }

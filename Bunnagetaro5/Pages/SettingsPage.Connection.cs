@@ -103,9 +103,13 @@ public partial class SettingsPage
         _cfg.SetStr("engine", on ? "ollama" : "local");
         if (on) LocalEngine.Disable();   // llama-server を止める
         else LocalEngine.Enable(LocalEngine.CreateFor(_cfg.Paths));
-        // 別のページの設定（プリセットのモデル名）は書き換えない。合わない名前は、使う時の知らせで代わりを言う
+        // 別のページの設定（プリセットのモデル名）は書き換えない。合わない名前は、使う時の知らせで代わりを言う（J201）
         AppLog.Info("engine switched: " + (on ? "ollama" : "local (built-in llama.cpp)"));
         ApplyEngineVisibility();
+        // 前のエンジンのモデル一覧を残さない（取り直しに失敗しても、前の側の名前が候補に出たままにならない。J210）
+        RememberModelList(new List<string>());
+        _modelSizes = new Dictionary<string, long>();
+        ReloadModelList();
         _modelCardHost.Children.Clear();
         _modelCardHost.Children.Add(BuildModelCard());
         SaveSoon();

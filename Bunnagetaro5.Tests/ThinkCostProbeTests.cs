@@ -89,25 +89,12 @@ public class ThinkCostProbeTests : IDisposable
     [Fact]
     public void B_ApplyThinkの内訳と窓を動かす1回の時間()
     {
-        Exception? err = null;
-        var th = new Thread(() =>
-        {
-            try { RunB(); } catch (Exception e) { err = e; }
-        });
-        th.SetApartmentState(ApartmentState.STA);
-        th.Start();
-        if (!th.Join(TimeSpan.FromSeconds(120))) throw new TimeoutException();
-        if (err is not null) throw err;
+        TestUtil.OnSta(RunB, 120);
     }
 
     private void RunB()
     {
-        if (Application.Current is null)
-        {
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-        }
+        TestUtil.EnsureAppResources();
         var cfg = new ConfigStore(_paths);
         cfg.Load();
         cfg.SetStr("result_place", "inside");

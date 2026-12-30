@@ -63,7 +63,11 @@ public class AnswerPanel : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
 
         View = new AnswerView(host, followRightMargin: 18, thinkMaxHeight: 90);
-        Content = View;
+        // スクショモードの書き込みの層は答えの上に重ねる（出している間は答えを隠す。修正J226）
+        var root = new Grid();
+        root.Children.Add(View);
+        root.Children.Add(_markHost);
+        Content = root;
         // 余白ドラッグでキャプチャ窓ごと動かす（窓としての仕事。見えている文字の上は選択に任せる。位置の反映中も正しく判定）
         View.PreviewMouseLeftButtonDown += Body_Down;
         View.PreviewMouseMove += Body_Hover;
@@ -72,6 +76,87 @@ public class AnswerPanel : Window
 
     /// <summary>解答欄自身が見えているか</summary>
     public bool ShownUp => IsVisible;
+
+    // ---------------- スクショモード（修正J226） ----------------
+
+    private readonly ContentControl _markHost = new() { Focusable = false, Visibility = Visibility.Collapsed };
+
+    /// <summary>出しているスクショモードの書き込みの層（無ければ null）</summary>
+    internal MarkSurface? Mark => _markHost.Content as MarkSurface;
+
+    /// <summary>出す物があるか（答え・思考・スクショ）。最小化から戻した時などに出し直すかの決め手</summary>
+    internal bool HasContent => View.ModelText.Length > 0 || View.ThinkText.Length > 0 || Mark is not null;
+
+    /// <summary>スクショを窓の中に出す。答えは隠す</summary>
+    internal bool ShowMark(MarkSurface s)
+    {
+        ClearMark();
+        s.MoveRequested += MoveWithCapture;
+        _markHost.Content = s;
+        _markHost.Visibility = Visibility.Visible;
+        View.Visibility = Visibility.Collapsed;
+        if (_host.RequestPanelShow()) return true;
+        // 撮った直後でまだ出せない（クイックの窓の出し入れの途中など）。少し待って出し直す（最長 2 秒）
+        int tries = 0;
+        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        t.Tick += (_, _) =>
+        {
+            if (Mark != s || _host.RequestPanelShow() || ++tries >= 20)
+            {
+                t.Stop();
+                if (Mark == s && tries >= 20)
+                {
+                    // 出せないまま答えを隠しておかない（スクショは次に撮った時などにログへ残る）
+                    AppLog.Warning("mark: 窓の中にスクショを出せない（2 秒待った）");
+                    ClearMark();
+                }
+            }
+        };
+        t.Start();
+        return true;
+    }
+
+    /// <summary>スクショモードでクリックホールド中のフェードアウト／戻しの長さ（ms。修正J233）</summary>
+    internal const int MarkHoldFadeMs = 100;
+
+    /// <summary>スクショの層の今の透明度（テスト用）</summary>
+    internal double MarkOpacity => _markHost.Opacity;
+
+    /// <summary>スクショモードでクリックホールド中はフェードアウトして下を見せ、離したらフェードインで戻す（修正J233）</summary>
+    internal void SetMarkHoldHidden(bool hidden)
+    {
+        double from = _markHost.Opacity;
+        double to = hidden ? 0.0 : 1.0;
+        if (Math.Abs(from - to) < 1e-6)
+        {
+            WindowMotion.Cancel(_markHost);
+            return;
+        }
+        WindowMotion.Run(_markHost, MarkHoldFadeMs, WindowMotion.EaseOut,
+            p => _markHost.Opacity = WindowMotion.Lerp(from, to, p),
+            () => _markHost.Opacity = to);
+    }
+
+    /// <summary>スクショを下ろして、答えの表示へ戻す</summary>
+    internal void ClearMark()
+    {
+        WindowMotion.Cancel(_markHost);
+        _markHost.Opacity = 1.0;
+        if (Mark is { } old) old.MoveRequested -= MoveWithCapture;
+        _markHost.Content = null;
+        _markHost.Visibility = Visibility.Collapsed;
+        View.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>キャプチャ窓ごと動かす（スクショの上のただの左ドラッグ）</summary>
+    private void MoveWithCapture()
+    {
+        _lastWinInteract = DateTime.UtcNow;
+        var cap = CapRootHwnd;
+        if (cap == IntPtr.Zero || !Native.IsWindow(cap)) return;
+        Native.ReleaseCapture();
+        Native.SendMessage(cap, Native.WM_NCLBUTTONDOWN, (IntPtr)Native.HTCAPTION, IntPtr.Zero);
+    }
 
     private IntPtr RootHwnd
     {
@@ -122,6 +207,7 @@ public class AnswerPanel : Window
     public void ResetRun()
     {
         _host.ResetPanelRun();
+        ClearMark();
         View.ResetRun();
     }
 

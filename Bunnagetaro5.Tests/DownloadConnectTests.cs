@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Bunnagetaro5.Tests;
 
-/// <summary>持ち運び版のモデルを落とす時のつなぎ方。IPv4 の宛先を先に、1つずつ短い待ちで試す
+/// <summary>J196: 持ち運び版のモデルを落とす時のつなぎ方。IPv4 の宛先を先に、1つずつ短い待ちで試す
 /// （IPv6 が届かない PC で、.NET の既定の順〔IPv6 から〕では30秒を使い切っていた）</summary>
 public class DownloadConnectTests
 {

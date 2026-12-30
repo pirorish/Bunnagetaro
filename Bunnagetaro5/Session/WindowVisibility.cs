@@ -392,7 +392,7 @@ internal sealed class WindowVisibility : IDisposable
         if (_panelMinHidden)
         {
             _panelMinHidden = false;
-            if (_panelWanted && !IsCapturing && _panel is { } p && (p.View.ModelText.Length > 0 || p.View.ThinkText.Length > 0))
+            if (_panelWanted && !IsCapturing && _panel is { } p && p.HasContent)
                 RequestPanelShow();
         }
         if (_stripWanted && _cfg.EffectiveResultPlace() == "outside")
@@ -402,7 +402,7 @@ internal sealed class WindowVisibility : IDisposable
     /// <summary>縁で大きさを変えて窓の左上が動いた。位置の反映の区画は撮った時の画面の位置に残す</summary>
     private void OnCapEdgeResized(int dxPx, int dyPx)
     {
-        try { _panel?.View.ShiftLayoutOrigin(dxPx, dyPx); }
+        try { _panel?.View.ShiftLayoutOrigin(dxPx, dyPx); _panel?.Mark?.ShiftOrigin(dxPx, dyPx); }
         catch (Exception ex) { AppLog.Error("panel layout shift", ex); }
     }
 
@@ -416,11 +416,13 @@ internal sealed class WindowVisibility : IDisposable
         {
             if (!panel.IsVisible) return;
             _panelHeldHidden = true;
-            panel.View.Opacity = 0;
+            if (panel.Mark is not null) panel.SetMarkHoldHidden(true);
+            else panel.View.Opacity = 0;
             return;
         }
         if (!_panelHeldHidden) return;
         _panelHeldHidden = false;
+        if (panel.Mark is not null) panel.SetMarkHoldHidden(false);
         panel.View.Opacity = 1;
     }
 
@@ -698,7 +700,7 @@ internal sealed class WindowVisibility : IDisposable
         // 取り消し（fade=true）で元の窓へ戻す時だけ、クイック前に出ていた窓の中の解答欄もふわっと戻す
         // （確定 fade=false の時は直後に ThrowManual → 撮影が始まるので戻さない）
         if (fade && resumePanel && !IsCapturing && _cfg.EffectiveResultPlace() != "outside"
-            && _panel is { } pn && (pn.View.ModelText.Length > 0 || pn.View.ThinkText.Length > 0))
+            && _panel is { } pn && pn.HasContent)
         {
             RequestPanelShow();
         }

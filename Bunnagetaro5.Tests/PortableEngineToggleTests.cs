@@ -12,9 +12,9 @@ using Xunit;
 namespace Bunnagetaro5.Tests;
 
 /// <summary>
-/// 持ち運び版の設定「Ollama を使う（内蔵エンジンの代わりに）」。
+/// 持ち運び版の設定「Ollama を使う（内蔵エンジンの代わりに）」（J195）。
 /// 切り替えで設定 engine・内蔵エンジン（LocalEngine.Active）・接続のカード・モデルのカードが替わる。
-/// ふつうの版にも同じ箱が出る。
+/// ふつうの版にも同じ箱が出る（J200）。
 /// </summary>
 public class PortableEngineToggleTests : IDisposable
 {
@@ -104,6 +104,20 @@ public class PortableEngineToggleTests : IDisposable
         });
     }
 
+    [Fact]
+    public void J210_切り替えたら前のエンジンのモデル一覧は候補から消える_取り直しに失敗しても残らない()
+    {
+        Run(false, "ollama", (page, cfg, _) =>
+        {
+            cfg.Settings.ModelList = new JsonArray("old-ollama-model:latest");
+            page.ReloadModelList();
+            var cb = TestUtil.Get<ComboBox>(page, "_modelCb");
+            Assert.Contains("old-ollama-model:latest", ((System.Collections.Generic.IEnumerable<string>)cb.ItemsSource));
+            page.UseOllamaCheck!.IsChecked = false;   // 内蔵エンジンへ
+            Assert.DoesNotContain("old-ollama-model:latest", ((System.Collections.Generic.IEnumerable<string>)cb.ItemsSource));
+            Assert.Empty((JsonArray)cfg.Settings.ModelList!);
+        });
+    }
 
     [Fact]
     public void 切り替えてもプリセットのモデル名は書き換えない_Ollamaの名前のまま残り_知らせの文が代わりを言う()
@@ -128,7 +142,7 @@ public class PortableEngineToggleTests : IDisposable
     {
         Run(false, "", (page, cfg, _) =>
         {
-            Assert.Equal("local", cfg.GetStr("engine", ""));   // 新規は Load が local を書く
+            Assert.Equal("local", cfg.GetStr("engine", ""));   // 新規は Load が local を書く（J199）
             var chk = page.UseOllamaCheck!;
             Assert.False(chk.IsChecked);
             var ollama = Find<Border>(page, "OllamaConnCard")!;

@@ -222,15 +222,7 @@ public sealed class MarkdownTests : IDisposable
         public void AnswerEdited(string newText) { }
     }
 
-    private static void EnsureApp()
-    {
-        if (Application.Current is not null) return;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-    }
+    private static void EnsureApp() => TestUtil.EnsureAppResources();
 
     private static PanelStyle Style(bool md) =>
         new("#f5f5f5", "#202020", 0.7, "", 14, ConvertMarkdown: md);

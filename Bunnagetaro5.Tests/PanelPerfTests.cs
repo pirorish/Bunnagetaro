@@ -51,21 +51,7 @@ public class PanelPerfTests : IDisposable
 
     private static void Pump(Dispatcher d, int ms) => TestUtil.Pump(ms);
 
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? err = null;
-        var th = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception e) { err = e; }
-        });
-        th.SetApartmentState(ApartmentState.STA);
-        th.Start();
-        th.Join(TimeSpan.FromSeconds(90));
-        if (err is not null) throw err;
-        return result;
-    }
+    private static T OnSta<T>(Func<T> body) => TestUtil.OnSta(body, 90, throwOnTimeout: false);
 
     private MainWindow NewPanel(out AnswerPanel panel)
     {

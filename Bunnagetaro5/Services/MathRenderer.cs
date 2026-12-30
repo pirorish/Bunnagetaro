@@ -183,7 +183,7 @@ public static class MathRenderer
             string dir = ExtractAssets(paths.Root);
             var win = new Window
             {
-                Left = -20000, Top = -20000, Width = 1400, Height = 500,
+                Left = -20000, Top = -20000, Width = DefaultWinW, Height = DefaultWinH,
                 WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false,
                 ResizeMode = ResizeMode.NoResize, Focusable = false, Title = "Bunnagetaro5 math",
             };
@@ -317,6 +317,8 @@ public static class MathRenderer
 
     /// <summary>見えない窓の最大の大きさ（画素。WebView2 の撮れる上限 16384 の内側）</summary>
     private const double MaxWinPx = 16000;
+    /// <summary>見えない窓のふだんの大きさ（DIP）</summary>
+    internal const double DefaultWinW = 1400, DefaultWinH = 500;
 
     private enum Capture { Ok, Short, Failed, Unstable }
 
@@ -371,7 +373,11 @@ public static class MathRenderer
                 LastRenderMs = sw.Elapsed.TotalMilliseconds;
                 return img;
             }
-            finally { gate.Release(); }
+            finally
+            {
+                try { if (_win is { } w) ShrinkWindowIfGrown(w); } catch { }
+                gate.Release();
+            }
         }
         catch (Exception ex)
         {
@@ -487,11 +493,31 @@ public static class MathRenderer
             LastDiag = new MathDiag(x, y, w, h, wv.ActualWidth, wv.ActualHeight, iw, ih, frame.PixelWidth, frame.PixelHeight, pw, ph, wantW, wantH, rs);
             bool shortCap = pw < 1 || ph < 1 || wantW - pw > 2 || wantH - ph > 2;   // 端数の丸め（1〜2画素）は欠けとみなさない
             if (shortCap) continue;   // 1回だけ撮り直す
-            var crop = new CroppedBitmap(frame, new Int32Rect(px, py, pw, ph));
-            crop.Freeze();
+            var crop = CopyRegion(frame, new Int32Rect(px, py, pw, ph));
             return (Capture.Ok, new MathImage(crop, pw / scale, ph / scale, Math.Clamp(baseY * rs / scale, 0, ph / scale), scale), r);
         }
         return (Capture.Short, null, r);
+    }
+
+    /// <summary>撮った画面（窓まるごと）から式の所だけの画素を写した画像を作る（J212）。
+    /// CroppedBitmap は元の画面を丸ごと持ち続ける（1枚数MB × キャッシュ 600）ので、式の所だけを別に持つ</summary>
+    internal static BitmapSource CopyRegion(BitmapSource frame, Int32Rect r)
+    {
+        int stride = (r.Width * frame.Format.BitsPerPixel + 7) / 8;
+        var px = new byte[stride * r.Height];
+        frame.CopyPixels(r, px, stride, 0);
+        var bmp = BitmapSource.Create(r.Width, r.Height, frame.DpiX, frame.DpiY, frame.Format, frame.Palette, px, stride);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    /// <summary>大きな式で広げた見えない窓を、ふだんの大きさへ戻す（広いままだと WebView2 が大きな画面を持ち続ける。J212）。
+    /// ふだんの倍より広い時だけ戻す（少し大きい式のたびに広げ直さない）</summary>
+    private static void ShrinkWindowIfGrown(Window win)
+    {
+        if (win.Width <= DefaultWinW * 2 && win.Height <= DefaultWinH * 2) return;
+        win.Width = DefaultWinW;
+        win.Height = DefaultWinH;
     }
 
     /// <summary>window.innerWidth/innerHeight が必要な大きさに届くまで待つ（届いたら即戻る）。最後に見えた大きさを返す</summary>
@@ -525,6 +551,9 @@ public static class MathRenderer
 
     /// <summary>テスト用: 窓の最大の大きさ（画素）をわざと小さくして、収まらない時の動きを確かめる（0 で無効）</summary>
     internal static int MaxTrackOverridePx { get; set; }
+
+    /// <summary>テスト用: 見えない窓のいまの大きさ（DIP）。窓が無ければ null（窓のスレッドで呼ぶ）</summary>
+    internal static (double W, double H)? WindowSizeForTests => _win is { } w ? (w.Width, w.Height) : null;
 
     /// <summary>Windows は枠なし窓の大きさをモニタ前後で頭打ちにする（ptMaxTrackSize）。式の大きさがそれを超えると欠けるので、
     /// この窓だけ上限を広げる</summary>

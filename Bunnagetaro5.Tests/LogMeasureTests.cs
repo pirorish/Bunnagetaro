@@ -31,14 +31,7 @@ public class LogMeasureTests
         {
             try
             {
-                if (Application.Current is null)
-                {
-                    var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                    { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                    { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-                }
+                TestUtil.EnsureAppResources();
                 var d = Dispatcher.CurrentDispatcher;
                 var t = d.InvokeAsync(body).Task.Unwrap();
                 var frame = new DispatcherFrame();
@@ -290,9 +283,9 @@ public class LogMeasureTests
             if (withImages)
             {
                 var tsw = Stopwatch.StartNew();
-                while (items.OfType<LogCardVm>().Any(c => c.HasImageFile && c.ThumbSource is null) && tsw.ElapsedMilliseconds < 60000)
+                while (items.OfType<LogCardVm>().Any(c => c.HasImageFile && c.ThumbStarted && c.ThumbSource is null) && tsw.ElapsedMilliseconds < 60000)
                     await Task.Delay(20);
-                lines.Add($"1b. 全カードのサムネイルが読み終わるまで: 開いてから {sw.Elapsed.TotalMilliseconds:F0} ms");
+                lines.Add($"1b. 見えているカードのサムネイルが読み終わるまで（J216: 見えている物だけ読む）: 開いてから {sw.Elapsed.TotalMilliseconds:F0} ms");
                 long memAfter = PrivateMb();
                 lines.Add($"1c. メモリ（プライベート）: 開く前 {memBefore} MB → 開いた後 {memAfter} MB（+{memAfter - memBefore} MB）");
             }

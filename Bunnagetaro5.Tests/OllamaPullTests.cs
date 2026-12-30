@@ -13,7 +13,7 @@ using Xunit;
 namespace Bunnagetaro5.Tests;
 
 /// <summary>モデルを入れる・消す（/api/pull・/api/delete）。作り物の HTTP で、1行ずつの進み具合・error 行・
-/// success が来ない・やめる・削除の成功と 404 を確かめる。</summary>
+/// success が来ない・やめる・削除の成功と 404 を確かめる（MODEL_PULL_ROUND1 J168）。</summary>
 public class OllamaPullTests : IDisposable
 {
     private readonly List<HttpClient> _clients = new();

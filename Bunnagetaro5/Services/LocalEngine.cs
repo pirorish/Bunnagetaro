@@ -17,24 +17,24 @@ namespace Bunnagetaro5.Services;
 /// ・話しかけるのは OpenAI 形式（/v1/chat/completions・stream）。OllamaClient.StreamChatAsync と同じ形で呼べる。
 /// どちらを使うかは設定 engine（持ち運び版の既定は local）。ふつうの版では Active は常に null。
 /// </summary>
-public sealed class LocalEngine : IDisposable
+public sealed class LocalEngine : ILlmEngine, IDisposable
 {
-    /// <summary>いま使っている内蔵エンジン（無ければ null＝Ollama を使う）</summary>
-    public static LocalEngine? Active { get; private set; }
+    private static LocalEngine? _active;
+
+    /// <summary>いま使っている内蔵エンジン（無ければ null＝Ollama を使う）。どちらを使うかは LlmEngines.Current が決める（J213）</summary>
+    public static LocalEngine? Active => Volatile.Read(ref _active);
 
     /// <summary>内蔵エンジンを使う。前の物があれば止める</summary>
     public static void Enable(LocalEngine engine)
     {
-        var old = Active;
-        Active = engine;
+        var old = Interlocked.Exchange(ref _active, engine);
         if (!ReferenceEquals(old, engine)) old?.Dispose();
     }
 
     /// <summary>内蔵エンジンをやめる（止めて、Ollama へ戻す）</summary>
     public static void Disable()
     {
-        var old = Active;
-        Active = null;
+        var old = Interlocked.Exchange(ref _active, null);
         old?.Dispose();
     }
 
@@ -240,8 +240,15 @@ public sealed class LocalEngine : IDisposable
     /// <summary>そのモデルを載せている時だけ止める（OllamaClient.UnloadModelAsync の相当）</summary>
     public void StopIfModel(string model)
     {
-        if (!string.Equals(_runModel, LocalCatalog.Canonical(model), StringComparison.Ordinal)) return;
-        Stop();
+        string want = LocalCatalog.Canonical(model);
+        _lock.Wait();
+        try
+        {
+            // 比べるのも錠の中で（立ち上げの途中に別のモデルへ替わっていても、載せている物を正しく見る。J213）
+            if (_disposed || !string.Equals(_runModel, want, StringComparison.Ordinal)) return;
+            StopCore();
+        }
+        finally { _lock.Release(); }
     }
 
     private void StopCore()
@@ -265,11 +272,21 @@ public sealed class LocalEngine : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { _lock.Wait(TimeSpan.FromSeconds(5)); } catch { }
-        try { StopCore(); } catch { }
-        try { _job?.Dispose(); } catch { }
-        _job = null;
-        _http.Dispose();
+        CancelIdleStop();
+        bool got = false;
+        try { got = _lock.Wait(TimeSpan.FromSeconds(5)); } catch { }
+        try
+        {
+            try { StopCore(); } catch { }
+            try { _job?.Dispose(); } catch { }
+            _job = null;
+            _http.Dispose();
+        }
+        finally
+        {
+            // 取れた錠は返す（待っている StopIfModel などが止まったままにならない。J213）
+            if (got) _lock.Release();
+        }
     }
 
     // ---- 入っているモデル ----
@@ -283,6 +300,138 @@ public sealed class LocalEngine : IDisposable
         var f = LocalModels.Resolve(_modelsDir, LocalCatalog.Canonical(model));
         return f is null ? null : f.Mmproj is not null;
     }
+
+    /// <summary>スクショの控えに残すモデルの情報（使っているファイルの名前。Ollama には問い合わせない）</summary>
+    public Dictionary<string, object?> ModelInfo(string model)
+    {
+        var li = new Dictionary<string, object?> { ["model"] = model, ["engine"] = "llama.cpp (built-in)" };
+        if (LocalModels.Resolve(_modelsDir, LocalCatalog.Canonical(model)) is { } f)
+        {
+            li["gguf"] = Path.GetFileName(f.Model);
+            if (f.Mmproj is not null) li["mmproj"] = Path.GetFileName(f.Mmproj);
+        }
+        else li["model_info_error"] = "not installed in the built-in engine";
+        return li;
+    }
+
+    // ---- 共通の窓口（ILlmEngine。J213） ----
+
+    public bool IsBuiltin => true;
+
+    /// <summary>内蔵エンジンはこの PC の中</summary>
+    public bool OnThisPc(JsonObject cfg) => true;
+
+    public Task<Dictionary<string, long>> InstalledAsync(string baseUrl, CancellationToken ct) => Task.FromResult(InstalledInfo());
+
+    /// <summary>Hugging Face から models へ落とす（落とせるのは一覧の物だけ）</summary>
+    public Task PullAsync(string baseUrl, string name, IProgress<OllamaClient.PullProgress>? progress, CancellationToken ct)
+    {
+        var entry = LocalCatalog.Find(name) ?? throw new OllamaException(LocalCatalog.MismatchHint(name, true) ?? Lang.T(
+            $"内蔵エンジンでは「{name}」を入れられません（入れられるのは内蔵エンジンの一覧のモデルだけです）",
+            $"The built-in engine cannot install \"{name}\" (only the models in its list)"));
+        return LocalCatalog.DownloadAsync(OllamaClient.DownloadClient, _modelsDir, entry, progress, ct);
+    }
+
+    /// <summary>models のフォルダを消す（載せているモデルなら先に止める）</summary>
+    public Task DeleteAsync(string baseUrl, string name, CancellationToken ct)
+    {
+        LocalCatalog.Delete(_modelsDir, name, this);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool?> HasVisionAsync(JsonObject cfg, string model, CancellationToken ct) => Task.FromResult(HasVision(model));
+
+    /// <summary>載せているのがそのモデルの時だけ止める</summary>
+    public Task UnloadAsync(JsonObject cfg, string model, CancellationToken ct)
+    {
+        StopIfModel(model);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>このモデルで立ち上げておく（違うモデルが載っていれば止めて立ち上げ直す）</summary>
+    public async Task LoadAsync(JsonObject cfg, string model, CancellationToken ct)
+    {
+        CancelIdleStop();
+        await EnsureAsync(model, (int)OllamaClient.GenSettingInt(cfg, "ollama_num_ctx"), ct);
+        ScheduleIdleStop(cfg);
+    }
+
+    public async Task<string> StreamChatAsync(ChatRequest rq, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _busy);
+        CancelIdleStop();
+        try
+        {
+            return await StreamChatAsync(rq.Cfg, rq.Messages, rq.OnDelta, rq.OnThinking, ct, rq.NumPredict, rq.DeltaMinIntervalSec, rq.Stats, rq.StatsSink);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _busy);
+            ScheduleIdleStop(rq.Cfg);
+        }
+    }
+
+    // ---- モデルを置いておく時間（設定 ollama_keep_alive_min。Ollama の keep_alive と同じ意味。J214） ----
+
+    private int _busy;                       // 答えを流している数（流している間は降ろさない）
+    private CancellationTokenSource? _idleCts;
+    private readonly object _idleLock = new();
+
+    /// <summary>テスト用: 「1分」の長さ（本番は1分）</summary>
+    internal TimeSpan KeepAliveMinute { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>前に予約した「降ろす」をやめる（また使い始めた）</summary>
+    private void CancelIdleStop()
+    {
+        lock (_idleLock)
+        {
+            _idleCts?.Cancel();
+            _idleCts?.Dispose();
+            _idleCts = null;
+        }
+    }
+
+    /// <summary>使い終わった。設定の分数だけ使われなければ、載せているモデルを降ろす（-1 はずっと置いておく・0 はすぐ降ろす）</summary>
+    internal void ScheduleIdleStop(JsonObject cfg)
+    {
+        long min = OllamaClient.GenSettingInt(cfg, "ollama_keep_alive_min");
+        string model = RunningModel;
+        CancellationToken token;
+        lock (_idleLock)
+        {
+            _idleCts?.Cancel();
+            _idleCts?.Dispose();
+            _idleCts = null;
+            if (min < 0 || model.Length == 0 || _disposed) return;
+            _idleCts = new CancellationTokenSource();
+            token = _idleCts.Token;
+        }
+        var delay = KeepAliveMinute * min;
+        _ = Task.Run(async () =>
+        {
+            try { if (delay > TimeSpan.Zero) await Task.Delay(delay, token); }
+            catch (OperationCanceledException) { return; }
+            if (token.IsCancellationRequested || Volatile.Read(ref _busy) > 0 || _disposed) return;
+            try { StopIfIdle(model, token); } catch (Exception ex) { AppLog.Info("LocalEngine idle stop: " + ex.Message); }
+        });
+    }
+
+    /// <summary>錠の中でもう一度確かめてから降ろす（その間に使い始めていたら降ろさない）</summary>
+    private void StopIfIdle(string model, CancellationToken token)
+    {
+        _lock.Wait();
+        try
+        {
+            if (_disposed || token.IsCancellationRequested || Volatile.Read(ref _busy) > 0) return;
+            if (!string.Equals(_runModel, model, StringComparison.Ordinal)) return;
+            AppLog.Info("LocalEngine idle stop: " + model);
+            StopCore();
+        }
+        finally { _lock.Release(); }
+    }
+
+    /// <summary>一覧の名前の書き方にそろえる（別のモデルへは読み替えない）</summary>
+    public string InstalledNameOf(string model) => LocalCatalog.Canonical(model);
 
     // ---- 話しかける（/v1/chat/completions） ----
 
@@ -387,7 +536,7 @@ public sealed class LocalEngine : IDisposable
             {
                 if (ct.IsCancellationRequested) throw new OllamaCancelledException();
                 if (Stopwatch.GetElapsedTime(tStream).TotalSeconds > OllamaClient.StreamTotalTimeoutSec)
-                    throw new OllamaException($"translation generation exceeded {OllamaClient.StreamTotalTimeoutSec}s");
+                    throw new OllamaException(OllamaClient.GenerationTimeoutMessage);
                 string? line;
                 try
                 {
@@ -398,7 +547,7 @@ public sealed class LocalEngine : IDisposable
                 catch (OperationCanceledException)
                 {
                     if (ct.IsCancellationRequested) throw new OllamaCancelledException();
-                    throw new OllamaException(Lang.T($"model の返事がありません（{OllamaClient.StreamReadTimeoutSec}秒 待ちました）", $"No reply from the model (waited {OllamaClient.StreamReadTimeoutSec} s)"));
+                    throw new OllamaException(OllamaClient.ReadTimeoutMessage);
                 }
                 catch (IOException ex)
                 {

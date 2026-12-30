@@ -149,7 +149,8 @@ public partial class SettingsPage
         var latexRow = new SettingRow(Lang.T("LaTeX 数式の変換", "LaTeX math rendering"), Lang.T("$...$ などを数式として描画します", "Renders $...$ etc. as math"), _latexChk);
         var mdRow = new SettingRow(Lang.T("Markdown の変換", "Markdown rendering"), Lang.T("**太字**・# 見出し・- 箇条書き・コード・| 表 | などを見た目にして表示します", "Renders **bold**, # headings, - lists, code, | tables | and more"), _mdChk);
         var editRow = new SettingRow(Lang.T("式・表を直せるようにする", "Allow editing formulas and tables"), Lang.T("右クリックの「直す」で、読み間違えた式や表を直せます", "Fix misread formulas and tables with Edit… in the right-click menu"), _editChk);
-        var followRow = new SettingRow(Lang.T("「たずねる」欄", "Follow-up box"), Lang.T("外の解答欄に追加の質問欄を出します", "Shows a follow-up question box in the outer answer window"), _followChk);
+        var followRow = new SettingRow(Lang.T("「たずねる」欄", "Follow-up box"),
+            Lang.T("解答欄の下に追加の質問欄を出します（枠の中・枠の外のどちらでも）", "Shows a follow-up question box under the answer (inside or outside the frame)"), _followChk);
 
         _thinkCb = new ComboBox { Width = 180, Name = "ThinkCombo" };
         _thinkCb.ItemsSource = ThinkChoices.Select(c => c.Lab).ToList();
@@ -157,11 +158,11 @@ public partial class SettingsPage
         var thinkRow = new SettingRow(Lang.T("思考", "Thinking"), Lang.T("対応モデルのみ有効", "Only for models that support it"), _thinkCb);
 
         _genNums.Clear();
-        var gCtx = AddNum(null, Lang.T("コンテキスト長", "Context length"), "ollama_num_ctx", 512, 131072, true, 8192, GenScope, PresetAfter, "CtxBox");
-        var gPred = AddNum(null, Lang.T("生成の上限", "Max output tokens"), "ollama_num_predict", 256, 65536, true, 4096, GenScope, PresetAfter, "PredictBox");
+        var gCtx = AddNum(null, Lang.T("コンテキスト長", "Context length"), "ollama_num_ctx", OllamaClient.GenRange("ollama_num_ctx").Lo, OllamaClient.GenRange("ollama_num_ctx").Hi, true, 8192, GenScope, PresetAfter, "CtxBox");
+        var gPred = AddNum(null, Lang.T("生成の上限", "Max output tokens"), "ollama_num_predict", OllamaClient.GenRange("ollama_num_predict").Lo, OllamaClient.GenRange("ollama_num_predict").Hi, true, 4096, GenScope, PresetAfter, "PredictBox");
         gPred.Clamp = true;
-        var gTemp = AddNum(null, Lang.T("温度", "Temperature"), "ollama_temperature", 0.0, 2.0, false, 0.0, GenScope, PresetAfter, "TempBox");
-        var gKeep = AddNum(null, Lang.T("モデルを置いておく時間（分）", "Keep model loaded (min)"), "ollama_keep_alive_min", 0, 1440, true, 30, GenScope, PresetAfter, "KeepBox");
+        var gTemp = AddNum(null, Lang.T("温度", "Temperature"), "ollama_temperature", OllamaClient.GenRange("ollama_temperature").Lo, OllamaClient.GenRange("ollama_temperature").Hi, false, 0.0, GenScope, PresetAfter, "TempBox");
+        var gKeep = AddNum(null, Lang.T("モデルを置いておく時間（分）", "Keep model loaded (min)"), "ollama_keep_alive_min", OllamaClient.GenRange("ollama_keep_alive_min").Lo, OllamaClient.GenRange("ollama_keep_alive_min").Hi, true, 30, GenScope, PresetAfter, "KeepBox");
         _genNums.AddRange([gCtx, gPred, gTemp, gKeep]);
 
         var flow = BuildFlow(instrHost, resetRow, new UIElement[]
@@ -219,9 +220,28 @@ public partial class SettingsPage
         flowHead.Children.Add(flowBadge);
 
         _genBox.Children.Add(flowHead);
+        // プリセット「スクショモード」の時は、処理の流れと出力の代わりにこの説明だけを出す（修正J224）
+        _markAutoCopyChk = MakeSwitch("MarkAutoCopyChk", _cfg.Settings.MarkAutoCopy);
+        _markAutoCopyChk.Checked += (_, _) => { _cfg.Settings.MarkAutoCopy = true; SaveSoon(); };
+        _markAutoCopyChk.Unchecked += (_, _) => { _cfg.Settings.MarkAutoCopy = false; SaveSoon(); };
+        _markNote = MakeGroupCard(new SettingRow(Lang.T("撮った画像に書き込む", "Draw on the capture"),
+            Lang.T("AI には投げず、撮った画像をキャプチャ窓の中（撮った場所）に出します。Shift+ドラッグ（右クリックの「ペン」）で線、右クリックの「文字を追加」で文字。右クリックの「画像をコピー」（ブラウザのチャット向け）・「パスをコピー」（ターミナルのエージェント向け）でクリップボードへ入れます。画像やパスをコピーした時・次に撮った時・別のモードのプリセットに変えた時・キャプチャ窓を閉じた時・アプリを終了した時にログへ残ります",
+                   "Does not send to the AI. Shows the capture inside the capture window, where it was taken. Shift+drag (or the Pen item in the right-click menu) draws; \"Add text\" in the right-click menu adds text. \"Copy image\" (for browser chats) and \"Copy path\" (for terminal agents) in the right-click menu put it on the clipboard. The screenshot is saved to the log when you copy the image or path, capture again, switch to a preset in another mode, close the capture window, or quit the app."),
+            new TextBlock()).AsGrouped(),
+            MakeDivider(),
+            new SettingRow(Lang.T("画像を自動でコピー", "Copy the image automatically"),
+                Lang.T("撮ったらすぐ画像をコピーし、書き込むたびに書き込んだ画像で上書きします（画像だけ。全部のスクショモードで共通）",
+                       "Copies the image as soon as you capture and overwrites it each time you draw (image only; shared by all screenshot presets)"),
+                _markAutoCopyChk).AsGrouped());
+        _markNote.Name = "MarkNoteCard";
+        _markNote.Visibility = Visibility.Collapsed;
+        _genBox.Children.Add(_markNote);
+        _flowStack = flow;
         _genBox.Children.Add(flow);
-        _genBox.Children.Add(Section(Lang.T("出力・表示位置", "Output and position")));
-        _genBox.Children.Add(MakeGroupCard(placeRow, MakeExpertWrap(outExp, withTopDivider: true)));
+        _outSection = Section(Lang.T("出力・表示位置", "Output and position"));
+        _genBox.Children.Add(_outSection);
+        _outCard = MakeGroupCard(placeRow, MakeExpertWrap(outExp, withTopDivider: true));
+        _genBox.Children.Add(_outCard);
         host.Children.Add(_genBox);
         host.Children.Add(MakeExpertWrap(Subtle(Lang.T("生成パラメータ既定: 8192 / 4096 / 0.0 / 30分 / モデル任せ", "Generation defaults: 8192 / 4096 / 0.0 / 30 min / Model default"))));
 

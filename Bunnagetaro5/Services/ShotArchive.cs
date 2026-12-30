@@ -123,6 +123,8 @@ public static class ShotArchive
         if (model.Length == 0) return new Dictionary<string, object?>();
         // 内蔵の OCR は Ollama に問い合わせない
         if (BuiltinOcr.IsBuiltin(model)) return new Dictionary<string, object?> { ["model"] = model, ["builtin"] = true };
+        // 内蔵エンジン（llama.cpp）で動かしている時も Ollama には問い合わせない（使っているファイルの名前を残す）
+        if (LlmEngines.Current is LocalEngine le) return le.ModelInfo(model);
         lock (MiLock)
         {
             if (MiCache.TryGetValue(model, out Dictionary<string, object?>? hit))

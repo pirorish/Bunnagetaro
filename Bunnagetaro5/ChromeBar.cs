@@ -270,7 +270,8 @@ public class ChromeBar : Window
         left.Children.Add(_linkTgl);
 
         // ---- 右寄せ（自動トリガ・透過・区切り・プリセット・✕） ----
-        _autoTgl = MakeIconToggle(AutoIconData, _cfg.Settings.Mode == "auto", new Thickness(4, 0, 0, 0));
+        _autoTgl = MakeIconToggle(AutoIconData, false, new Thickness(4, 0, 0, 0));
+        ToolTipService.SetShowOnDisabled(_autoTgl, true);
         _autoTgl.Checked += (_, _) => { if (!_filling) _host.BarAutoTrig(true); UpdateToggleTooltips(); };
         _autoTgl.Unchecked += (_, _) => { if (!_filling) _host.BarAutoTrig(false); UpdateToggleTooltips(); };
         right.Children.Add(_autoTgl);
@@ -367,7 +368,7 @@ public class ChromeBar : Window
         root.Child = grid;
         Content = root;
 
-        UpdateToggleTooltips();
+        SyncAutoTrigger();
         RefreshPresetCombo();
     }
 
@@ -402,12 +403,20 @@ public class ChromeBar : Window
         return tgl;
     }
 
+    private void SyncAutoTrigger()
+    {
+        // スクショモードでは ON の強調色も消す。設定の ON/OFF はそのまま（修正J231）
+        _autoTgl.IsEnabled = !_cfg.EffectiveMarkMode();
+        SetToggle(_autoTgl, _autoTgl.IsEnabled && _cfg.Settings.Mode == "auto");
+    }
+
     private void UpdateToggleTooltips()
     {
         if (_linkTgl is not null)
             _linkTgl.ToolTip = _linkTgl.IsChecked == true ? Lang.T("くっつける: ON", "Attach: ON") : Lang.T("くっつける: OFF", "Attach: OFF");
         if (_autoTgl is not null)
-            _autoTgl.ToolTip = _autoTgl.IsChecked == true ? Lang.T("自動トリガ: ON", "Auto trigger: ON") : Lang.T("自動トリガ: OFF", "Auto trigger: OFF");
+            _autoTgl.ToolTip = !_autoTgl.IsEnabled ? CaptureSession.AutoUnavailableInMark
+                : _autoTgl.IsChecked == true ? Lang.T("自動トリガ: ON", "Auto trigger: ON") : Lang.T("自動トリガ: OFF", "Auto trigger: OFF");
         if (_passTgl is not null)
             _passTgl.ToolTip = _passTgl.IsChecked == true ? Lang.T("透過: ON", "Click-through: ON") : Lang.T("透過: OFF", "Click-through: OFF");
     }
@@ -537,7 +546,18 @@ public class ChromeBar : Window
         _translateBtn.IsEnabled = !cancelling;
     }
 
-    public void SetStatusText(string msg) => _statusText.Text = msg;
+    public void SetStatusText(string msg, string? fullText = null) => DisplayStatus(_statusText, msg, fullText);
+
+    internal static void DisplayStatus(TextBlock target, string msg, string? fullText)
+    {
+        target.Text = msg;
+        // 本体とバーで共通。巡回のたびに作り直さず、長い失敗理由は折り返して読めるようにする。
+        if ((target.ToolTip as TextBlock)?.Text == fullText) return;
+        target.ToolTip = fullText is null ? null : new TextBlock
+        {
+            Text = fullText, TextWrapping = TextWrapping.Wrap, MaxWidth = 480,
+        };
+    }
 
     /// <summary>
     /// くっつける ON/OFF。
@@ -674,7 +694,7 @@ public class ChromeBar : Window
         _filling = true;
         try
         {
-            SetToggle(_autoTgl, _cfg.Settings.Mode == "auto");
+            SyncAutoTrigger();
             SetToggle(_passTgl, _passthru);
             RefreshPresetCombo();
         }

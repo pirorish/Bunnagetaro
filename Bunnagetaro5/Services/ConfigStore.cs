@@ -47,6 +47,8 @@ public sealed partial class ConfigStore
     public const string OcrPresetText = "Text Recognition:";
     public const string FormulaPresetText = "Formula Recognition:";
     public const string TablePresetText = "Table Recognition:";
+    /// <summary>修正J224: 「スクショモード」の指示の欄（AI に投げないので使わない。空だと読み込みで捨てられるための印）</summary>
+    public const string MarkPresetText = "(mark)";
 
     /// <summary>ぶん投げ方（文字起こし / 画像そのまま / 内蔵OCRのみ）</summary>
     public const string ThrowModeOcr = "ocr";
@@ -54,6 +56,8 @@ public sealed partial class ConfigStore
     public const string ThrowModeBuiltinOcr = "builtin_ocr";
     /// <summary>修正J122: 前処理を VLM でして、AI処理はしない（VLM で読んだ文をそのまま出す）</summary>
     public const string ThrowModeVlmOcr = "vlm_ocr";
+    /// <summary>修正J224・J226: スクショモード。AI に投げず、撮った画像を窓の中に出して書き込めるようにする（クリップボードへ。ログには残す）</summary>
+    public const string ThrowModeMark = "mark";
 
     private static readonly Regex SchemeRe = new("^[A-Za-z][A-Za-z0-9+.\\-]*://", RegexOptions.Compiled);
     private static readonly object SaveGate = new();

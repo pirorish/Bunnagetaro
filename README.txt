@@ -1,4 +1,4 @@
-﻿Throw screenshots at local LLMs! v1.7.0
+﻿Throw screenshots at local LLMs! v1.8.0
 =======================================
 
 (日本語の説明は README.ja.txt にあります)
@@ -49,7 +49,7 @@ Anything on your screen works: games, PDFs, videos, web pages, other apps.
 ■ Getting started
 
   1. Unzip and run
-     - Right-click the downloaded zip (Bunnagetaro-v1.7.0-win-x64.zip) and choose
+     - Right-click the downloaded zip (Bunnagetaro-v1.8.0-win-x64.zip) and choose
        "Extract All" to extract it anywhere.
      - Open the extracted Bunnagetaro folder and run Bunnagetaro.exe.
        * Moving only the exe somewhere else won't work (it needs the DLLs and the Models folder).

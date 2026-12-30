@@ -388,7 +388,7 @@ public class AnswerStrip : Window
         if (!Native.ApplyCaptureAffinity(h, _cfg.Settings.AllowCaptureOverlay))
             AppLog.Error(Lang.T("解答欄（窓外）の SetWindowDisplayAffinity 失敗", "Answer panel (outside): SetWindowDisplayAffinity failed"));
         // 枠・見かけのタイトルバーを地色へ（ApplyStyleがHWND生成前に呼ばれるのでここで再度）
-        var st0 = PanelStyle.From(_cfg);
+        var st0 = PanelStyle.ForStrip(_cfg);   // 外窓の色（枠の中の色ではない。J210）
         if (ColorUtil.ToBrush(st0.Bg) is { } br)
         {
             Native.SetFrameColors(h, ColorRef(br.Color), ColorRef(br.Color));

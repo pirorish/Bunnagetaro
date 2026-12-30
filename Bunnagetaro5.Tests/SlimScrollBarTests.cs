@@ -36,6 +36,32 @@ public class SlimScrollBarTests
     }
 
     [Fact]
+    public void J217_スタイルは1回だけ読んで使い回し_色はバーごとの物になる()
+    {
+        OnSta(() =>
+        {
+            var s1 = Bunnagetaro5.Views.AnswerView.SlimSbStyle();
+            Assert.Same(s1, Bunnagetaro5.Views.AnswerView.SlimSbStyle());   // 2回目からは読み直さない
+            Assert.True(s1.IsSealed);
+            Brush ThumbOf(Brush thumb)
+            {
+                var bar = new ScrollBar { Style = s1, Orientation = Orientation.Vertical, Minimum = 0, Maximum = 1000, ViewportSize = 100,
+                                          Resources = { ["PanelSbBg"] = Brushes.Black, ["PanelSbThumb"] = thumb } };
+                var host = new Grid { Width = 300, Height = 300 };
+                host.Children.Add(bar);
+                host.Measure(new Size(300, 300));
+                host.Arrange(new Rect(0, 0, 300, 300));
+                host.UpdateLayout();
+                var track = (Track)bar.Template.FindName("PART_Track", bar);
+                track.Thumb.ApplyTemplate();
+                return ((Border)track.Thumb.Template.FindName("Tb", track.Thumb)).Background;
+            }
+            Assert.Same(Brushes.Red, ThumbOf(Brushes.Red));
+            Assert.Same(Brushes.Blue, ThumbOf(Brushes.Blue));   // 同じスタイルでも、棒の色はそのバーの Resources から
+        });
+    }
+
+    [Fact]
     public void 縦バーは幅8で高さは親いっぱい()
     {
         OnSta(() =>

@@ -73,21 +73,7 @@ public class SettingsPageTests : IDisposable
         Dispatcher.PushFrame(frame);
     }
 
-    private static T OnSta<T>(Func<T> body)
-    {
-        T result = default!;
-        Exception? err = null;
-        var th = new Thread(() =>
-        {
-            try { result = body(); }
-            catch (Exception e) { err = e; }
-        });
-        th.SetApartmentState(ApartmentState.STA);
-        th.Start();
-        th.Join(TimeSpan.FromSeconds(30));
-        if (err is not null) throw err;
-        return result;
-    }
+    private static T OnSta<T>(Func<T> body) => TestUtil.OnSta(body, 30, throwOnTimeout: false);
 
     private SettingsPage MakePage(out ConfigStore cfg, List<string> statusLog)
     {

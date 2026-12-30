@@ -72,7 +72,7 @@ public partial class AnswerView
         }));
 
     /// <summary>区画（位置の反映）で読んだ答えのカードか。そうなら1行＝1区画として、1行ずつ別々に表にする
-    /// （解答欄が区画ごとに別々に表にするのと同じ）</summary>
+    /// （解答欄が区画ごとに別々に表にするのと同じ。修正J188）</summary>
     public bool LogLayout { get => (bool)GetValue(LogLayoutProperty); set => SetValue(LogLayoutProperty, value); }
 
     /// <summary>表を1行ずつ探すか（LogLayout）</summary>

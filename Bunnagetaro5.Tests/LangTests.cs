@@ -41,6 +41,40 @@ public sealed class LangTests : IDisposable
         Assert.Equal(want, Lang.Resolve(setting, new CultureInfo(culture)));
     }
 
+    [Theory]
+    [InlineData(Lang.Ja, "解答欄の下に追加の質問欄を出します（枠の中・枠の外のどちらでも）")]
+    [InlineData(Lang.En, "Shows a follow-up question box under the answer (inside or outside the frame)")]
+    public void J232_たずねる欄の説明は枠の中と外の両方を示す(string lang, string expected)
+    {
+        TestUtil.OnSta(() =>
+        {
+            TestUtil.EnsureAppResources();
+            Lang.Set(lang);
+            var cfg = new ConfigStore(_paths);
+            cfg.Load();
+            var page = new SettingsPage(cfg, () => { }, _ => { });
+            try
+            {
+                var check = TestUtil.Get<CheckBox>(page, "_followChk");
+                var row = Assert.IsType<SettingRow>(Assert.IsType<Grid>(check.Parent).Parent);
+                Assert.Equal(expected, row.DescBox.Text);
+            }
+            finally { page.Detach(); }
+        });
+    }
+
+    [Fact]
+    public void J232_時間切れは表示言語で生成と返事待ちを区別し翻訳に限定しない()
+    {
+        Lang.Set(Lang.Ja);
+        Assert.Equal($"答えの生成が{OllamaClient.StreamTotalTimeoutSec}秒を超えたので打ち切りました", OllamaClient.GenerationTimeoutMessage);
+        Assert.DoesNotContain("translation", OllamaClient.GenerationTimeoutMessage);
+        Assert.Equal($"モデルの返事がありません（{OllamaClient.StreamReadTimeoutSec}秒 待ちました）", OllamaClient.ReadTimeoutMessage);
+        Lang.Set(Lang.En);
+        Assert.Equal($"Generation took longer than {OllamaClient.StreamTotalTimeoutSec} s and was stopped", OllamaClient.GenerationTimeoutMessage);
+        Assert.Equal($"No reply from the model (waited {OllamaClient.StreamReadTimeoutSec} s)", OllamaClient.ReadTimeoutMessage);
+    }
+
     [Fact]
     public void J147_Tは今の言語の方を返す()
     {
@@ -197,7 +231,7 @@ public sealed class LangTests : IDisposable
         try
         {
             var presets = ConfigStore.DefaultPresets();
-            Assert.Equal(new[] { "Translate", "OCR", "Formula", "Table" }, presets.Select(p => N(p, "name")).ToArray());
+            Assert.Equal(new[] { "Translate", "OCR", "Formula", "Table", "Screenshot" }, presets.Select(p => N(p, "name")).ToArray());
             Assert.Contains("target_lang=en", N(presets[0], "text"));
             Assert.DoesNotContain("target_lang=ja", N(presets[0], "text"));
             // 日本語の名前の既存プリセットからでも、既定に戻す先は今の言語の既定
@@ -213,7 +247,7 @@ public sealed class LangTests : IDisposable
         }
         finally { Lang.Set(Lang.Ja); }
         var ja = ConfigStore.DefaultPresets();
-        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表" }, ja.Select(p => N(p, "name")).ToArray());
+        Assert.Equal(new[] { "翻訳", "OCR", "数式", "表", "スクショモード" }, ja.Select(p => N(p, "name")).ToArray());
         Assert.Equal(ConfigStore.DefaultPrompt, N(ja[0], "text"));
         Assert.Contains("target_lang=ja", ConfigStore.DefaultPrompt);
     }
@@ -232,7 +266,7 @@ public sealed class LangTests : IDisposable
             var en = new ConfigStore(_paths);
             en.Load();
             var names = ((System.Text.Json.Nodes.JsonArray)en.Root["prompts"]!).Select(p => p!["name"]!.GetValue<string>()).ToArray();
-            Assert.Equal(new[] { "翻訳", "OCR", "数式", "表" }, names);
+            Assert.Equal(new[] { "翻訳", "OCR", "数式", "表", "スクショモード" }, names);
             Assert.Empty(en.Migrations);
 
             // 古い既定の起動ボタンを持つ config: お知らせとログが英語

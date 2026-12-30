@@ -33,15 +33,7 @@ public class LogAnswerViewTests : IDisposable
 
     private static void OnSta(Action body) => TestUtil.OnSta(body, 90);
 
-    private static void EnsureApp()
-    {
-        if (Application.Current is not null) return;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-    }
+    private static void EnsureApp() => TestUtil.EnsureAppResources();
 
     private static void Pump(Dispatcher d) => d.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
 

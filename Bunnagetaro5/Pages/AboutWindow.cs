@@ -28,7 +28,7 @@ public sealed class AboutWindow : Window
         return r.ReadToEnd();
     }
 
-    public AboutWindow()
+    public AboutWindow(Action? checkUpdate = null)
     {
         Title = Lang.T("バージョン情報", "About");
         Icon = AppIcon.Window();
@@ -90,7 +90,34 @@ public sealed class AboutWindow : Window
         var footer = new DockPanel { Margin = new Thickness(0, 16, 0, 0) };
         DockPanel.SetDock(ok, Dock.Right);
         footer.Children.Add(ok);
+        DockPanel.SetDock(licenseBtn, Dock.Left);
         footer.Children.Add(licenseBtn);
+        if (checkUpdate is not null)
+        {
+            var updateBtn = new Button
+            {
+                Name = "CheckUpdateLink",
+                Content = new TextBlock
+                {
+                    Text = Lang.T("更新を確認", "Check for updates"),
+                    TextDecorations = TextDecorations.Underline,
+                },
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(12, 4, 2, 4),
+                Foreground = Application.Current?.TryFindResource("Accent") as Brush
+                             ?? new SolidColorBrush(Color.FromRgb(0x00, 0x67, 0xC0)),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            updateBtn.Click += (_, _) =>
+            {
+                Close();
+                checkUpdate();
+            };
+            DockPanel.SetDock(updateBtn, Dock.Left);
+            footer.Children.Add(updateBtn);
+        }
 
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(img);

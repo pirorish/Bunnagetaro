@@ -43,7 +43,7 @@ public static partial class TranslatePipeline
                 onThinking, ct, numPredict, deltaMinIntervalSec, calls);
             texts[k] = OneLine(ans);
             onDelta?.Invoke(Compose());
-            onRegionDone?.Invoke(k);   // この区画の答えは出来上がった（表への組み替えを全部の区画の終わりまで待たせない）
+            onRegionDone?.Invoke(k);   // 修正J187: この区画の答えは出来上がった（表への組み替えを全部の区画の終わりまで待たせない）
         }
         if (diag is not null) diag["vlm_layout_regions"] = regions.Count;
         return regions.Select((b, i) => b with { Text = texts[i] }).ToList();

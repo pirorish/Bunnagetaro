@@ -11,6 +11,11 @@ public partial class SettingsPage
 {
     internal CheckBox CloseToTrayCheck { get; private set; } = null!;
     internal CheckBox StartWithWindowsCheck { get; private set; } = null!;
+    internal CheckBox CheckUpdatesOnStartupCheck { get; private set; } = null!;
+    internal Button CheckUpdateButton { get; private set; } = null!;
+    private SettingRow? _updateCheckRow;
+    /// <summary>「今すぐ確認」を押した時の呼び出し先（MainWindow がつなぐ）</summary>
+    internal Action<Action<string>>? CheckUpdateRequested { get; set; }
     private bool _startupRevert;   // 失敗してチェックを戻す間は変更の聞き手を働かせない
 
     /// <summary>言語の欄の選び（設定の値と表示）。名前は言語によらず両方の言葉で出す（読めない言語のまま迷わないように）</summary>
@@ -48,6 +53,7 @@ public partial class SettingsPage
     {
         var host = Pane(CatSystem);
         BuildLanguageSection(host);
+        BuildUpdateSection(host);
         host.Children.Add(Section(Lang.T("起動と終了", "Startup and exit")));
 
         // ×で閉じた時にトレイへしまうか（既定 OFF）
@@ -60,19 +66,50 @@ public partial class SettingsPage
 
         // Windows の起動時にトレイで起動するか（既定 OFF）。ON の間、現ユーザーの Run に「exe --tray」を入れる
         StartWithWindowsCheck = MakeSwitch("StartWithWindowsChk", _cfg.Settings.StartWithWindows);
-        StartWithWindowsCheck.Checked += (_, _) => SetStartWithWindows(true);
-        StartWithWindowsCheck.Unchecked += (_, _) => SetStartWithWindows(false);
         var startRow = new SettingRow(Lang.T("Windows の起動時にトレイで起動する", "Start in the tray with Windows"),
-            Lang.T("サインイン時に窓を出さず起動します", "Starts without a window when you sign in"),
-            StartWithWindowsCheck);
+            StartupDescription, StartWithWindowsCheck);
+        StartWithWindowsCheck.Checked += (_, _) => SetStartWithWindows(true, startRow);
+        StartWithWindowsCheck.Unchecked += (_, _) => SetStartWithWindows(false, startRow);
 
         // 持ち運び版では「Windows の起動時に立ち上げる」は出さない（USB メモリの抜き差しで壊れるため）
         if (_cfg.Paths.Portable) host.Children.Add(MakeGroupCard(closeToTrayRow));
         else host.Children.Add(MakeGroupCard(closeToTrayRow, startRow));
     }
 
-    /// <summary>Run への登録／削除をして、うまくいったら設定を保存する。失敗は Warning にしてチェックを元へ戻す（落とさない）</summary>
-    private void SetStartWithWindows(bool on)
+    private void BuildUpdateSection(Panel host)
+    {
+        host.Children.Add(Section(Lang.T("アップデート", "Updates")));
+
+        // 起動時にアップデートを確認する（既定 ON。チェックを外せる。修正J234）
+        CheckUpdatesOnStartupCheck = MakeSwitch("CheckUpdatesOnStartupChk", _cfg.Settings.CheckUpdatesOnStartup);
+        CheckUpdatesOnStartupCheck.Checked += (_, _) => { _cfg.Settings.CheckUpdatesOnStartup = true; SaveSoon(); };
+        CheckUpdatesOnStartupCheck.Unchecked += (_, _) => { _cfg.Settings.CheckUpdatesOnStartup = false; SaveSoon(); };
+        var autoRow = new SettingRow(Lang.T("起動時にアップデートを確認する", "Check for updates on startup"),
+            Lang.T("新しい版があればお知らせします（GitHub Releases）", "Notify when a new release is available on GitHub Releases"),
+            CheckUpdatesOnStartupCheck);
+
+        // 手動確認ボタン
+        CheckUpdateButton = new Button
+        {
+            Name = "CheckUpdateBtn",
+            Content = Lang.T("今すぐ確認", "Check now"),
+            MinWidth = 100,
+        };
+        _updateCheckRow = new SettingRow(Lang.T("手動でアップデートを確認", "Check for updates manually"),
+            Lang.T($"現在のバージョン: v{AppVersion.Text}", $"Current version: v{AppVersion.Text}"),
+            CheckUpdateButton);
+        CheckUpdateButton.Click += (_, _) =>
+        {
+            CheckUpdateRequested?.Invoke(msg => _updateCheckRow?.SetDesc(msg));
+        };
+
+        host.Children.Add(MakeGroupCard(autoRow, _updateCheckRow));
+    }
+
+    private static string StartupDescription => Lang.T("サインイン時に窓を出さず起動します", "Starts without a window when you sign in");
+
+    /// <summary>Run への登録／削除をして、うまくいったら設定を保存する。失敗は説明欄に出してチェックを元へ戻す</summary>
+    private void SetStartWithWindows(bool on, SettingRow row)
     {
         if (_startupRevert) return;
         try
@@ -91,6 +128,7 @@ public partial class SettingsPage
             }
             _cfg.Settings.StartWithWindows = on;
             SaveSoon();
+            row.SetDesc(StartupDescription);
         }
         catch (Exception ex)
         {
@@ -99,6 +137,8 @@ public partial class SettingsPage
             _startupRevert = true;
             try { StartWithWindowsCheck.IsChecked = !on; }
             finally { _startupRevert = false; }
+            row.SetDesc(Lang.T("Windows の起動時の登録を変えられませんでした（設定は変わっていません。app.log参照）",
+                "Could not change the Windows startup registration (the setting was not changed; see app.log)"));
         }
     }
 }

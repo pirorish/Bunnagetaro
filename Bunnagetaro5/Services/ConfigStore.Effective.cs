@@ -83,9 +83,13 @@ public sealed partial class ConfigStore
         return Root.TryGetPropertyValue(key, out var rv) ? rv : null;
     }
 
+    /// <summary>今のプリセットの投げ方がスクショモードか</summary>
+    internal bool EffectiveMarkMode() => NodeToStr(EffectiveNode("throw_mode")).Trim() == ThrowModeMark;
+
     /// <summary>いま有効なプリセットを反映した表示場所（"inside" / "outside"）</summary>
     public string EffectiveResultPlace() =>
-        NodeToStr(EffectiveNode("result_place")) == "outside" ? "outside" : "inside";
+        NodeToStr(EffectiveNode("result_place")) == "outside" && !EffectiveMarkMode()
+            ? "outside" : "inside";   // スクショモードはいつも窓の中（修正J226）
 
     /// <summary>いま有効なプリセットを反映した真偽値</summary>
     public bool EffectiveBool(string key, bool def = true) =>

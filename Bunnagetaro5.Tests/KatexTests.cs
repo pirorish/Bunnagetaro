@@ -44,15 +44,7 @@ public class KatexTests : IDisposable
 
     public void Dispose() { }
 
-    private static void EnsureApp()
-    {
-        if (Application.Current is not null) return;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Colors.xaml") });
-        app.Resources.MergedDictionaries.Add(new ResourceDictionary
-        { Source = new Uri("pack://application:,,,/Bunnagetaro;component/Theme/Controls.xaml") });
-    }
+    private static void EnsureApp() => TestUtil.EnsureAppResources();
 
     /// <summary>STA スレッドでディスパッチャを回しながら非同期本体を待つ
     /// （WebView2 は「イベントループが回っている中」でないと立ち上げられない）</summary>
@@ -647,6 +639,7 @@ public class KatexTests : IDisposable
     }
 
     private const string SumTex = @"\sum_{i=1}^{k} c_{i} \, \vec{v}_{i} = \vec{0}";
+    private const string MaxwellTex = @"\nabla \times \mathbf{H}(t, \mathbf{x}) - \frac{\partial \mathbf{D}(t, \mathbf{x})}{\partial t} = \mathbf{j}(t, \mathbf{x})";
 
     [WebView2Fact]
     public void F19_文字の大きさと倍率の表で切り出しが式の矩形と一致する()
@@ -723,6 +716,54 @@ public class KatexTests : IDisposable
             }
             return Task.CompletedTask;
         });
+    }
+
+    [Fact]
+    public void J212_式の所だけの画素を写し_元の画面を持たない()
+    {
+        RunSta(() =>
+        {
+            const int W = 40, H = 30;
+            var px = new byte[W * H * 4];
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) { int i = (y * W + x) * 4; px[i] = (byte)x; px[i + 1] = (byte)y; px[i + 2] = 7; px[i + 3] = 255; }
+            var frame = System.Windows.Media.Imaging.BitmapSource.Create(W, H, 96, 96, PixelFormats.Bgra32, null, px, W * 4);
+            var part = MathRenderer.CopyRegion(frame, new Int32Rect(5, 4, 10, 6));
+            Assert.IsNotType<System.Windows.Media.Imaging.CroppedBitmap>(part);   // 元の画面への参照を持たない
+            Assert.True(part.IsFrozen);
+            Assert.Equal((10, 6), (part.PixelWidth, part.PixelHeight));
+            var got = new byte[10 * 6 * 4];
+            part.CopyPixels(got, 10 * 4, 0);
+            Assert.Equal((byte)5, got[0]); Assert.Equal((byte)4, got[1]);                       // 左上は元の (5,4)
+            int last = (5 * 10 + 9) * 4;
+            Assert.Equal((byte)14, got[last]); Assert.Equal((byte)9, got[last + 1]);            // 右下は元の (14,9)
+            return Task.CompletedTask;
+        });
+    }
+
+    [WebView2Fact]
+    public void J212_大きな式で広げた見えない窓は_撮り終わったらふだんの大きさへ戻る()
+    {
+        RunSta(async () =>
+        {
+            MathRenderer.ResetForTests();
+            try
+            {
+                await MathRenderer.Start(_p);
+                var img = await MathRenderer.RenderAsync(MaxwellTex, true, Fg, null, 72, 4.5);
+                Assert.NotNull(img);
+                var d = MathRenderer.LastDiag!;
+                Assert.True(d.WinW > MathRenderer.DefaultWinW * 2 || d.WinH > MathRenderer.DefaultWinH * 2, $"窓が広がる大きさの式で試す（{d.WinW}x{d.WinH}）");
+                Assert.Equal((MathRenderer.DefaultWinW, MathRenderer.DefaultWinH), MathRenderer.WindowSizeForTests);
+                Assert.IsNotType<System.Windows.Media.Imaging.CroppedBitmap>(img!.Bmp);
+                // 戻した後も、また大きな式を欠けずに撮れる
+                var img2 = await MathRenderer.RenderAsync(MaxwellTex, true, Fg, null, 72, 4.0);
+                Assert.NotNull(img2);
+                var d2 = MathRenderer.LastDiag!;
+                Assert.True(d2.CropW >= d2.WantW - 2 && d2.CropH >= d2.WantH - 2);
+            }
+            finally { MathRenderer.ResetForTests(); }
+        }, 300);
     }
 
     [WebView2Fact]
